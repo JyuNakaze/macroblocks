@@ -1,0 +1,31 @@
+{
+	"schemaVersion": 1,
+	"id": "macroblocks",
+	"version": "${version}",
+	"name": "MacroBlocks",
+	"description": "Client-side visual block-based automation mod inspired by Vizzy.",
+	"authors": [
+		"MacroBlocks"
+	],
+	"contact": {},
+	"license": "CC0-1.0",
+	"icon": "assets/macroblocks/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"main": [
+			"com.macroblocks.MacroBlocks"
+		],
+		"client": [
+			"com.macroblocks.client.MacroBlocksClient"
+		]
+	},
+	"mixins": [
+		"macroblocks.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~1.21.10",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

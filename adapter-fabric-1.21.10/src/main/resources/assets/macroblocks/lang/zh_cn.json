@@ -1,0 +1,6 @@
+{
+  "key.category.macroblocks.main": "MacroBlocks",
+  "key.macroblocks.kill_switch": "紧急停止所有脚本",
+  "key.macroblocks.toggle_hud": "切换调试 HUD",
+  "key.macroblocks.open_editor": "打开积木编辑器"
+}

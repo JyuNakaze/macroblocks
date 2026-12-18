@@ -1,0 +1,6 @@
+{
+  "key.category.macroblocks.main": "MacroBlocks",
+  "key.macroblocks.kill_switch": "Emergency Kill Switch",
+  "key.macroblocks.toggle_hud": "Toggle Debug HUD",
+  "key.macroblocks.open_editor": "Open Block Editor"
+}
