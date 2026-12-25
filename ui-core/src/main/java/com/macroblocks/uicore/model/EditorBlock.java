@@ -39,6 +39,14 @@ public final class EditorBlock {
     private EditorExpr pitchExpr;
     private EditorExpr durationTicksExpr;
     private LogLevel logLevel = LogLevel.INFO;
+    private String actionMode;
+    private String actionTarget;
+    private String secondaryTarget;
+    private String keyCombo;
+    private EditorExpr targetPosExpr;
+    private EditorExpr toSlotExpr;
+    private EditorExpr rangeExpr;
+    private EditorExpr volumeExpr;
 
     public EditorBlock(String id, BlockOp op) {
         this.id = (id == null || id.trim().isEmpty()) ? nextId() : id;
@@ -99,6 +107,18 @@ public final class EditorBlock {
                 ? EditorExpr.fromExprNode(node.getDurationTicksExpr())
                 : null;
         b.logLevel = node.getLogLevel();
+        b.actionMode = node.getActionMode();
+        b.actionTarget = node.getActionTarget();
+        b.secondaryTarget = node.getSecondaryTarget();
+        b.keyCombo = node.getKeyCombo();
+        b.targetPosExpr = node.getTargetPosExpr() != null ? EditorExpr.fromExprNode(node.getTargetPosExpr()) : null;
+        b.toSlotExpr = node.getToSlotExpr() != null ? EditorExpr.fromExprNode(node.getToSlotExpr()) : null;
+        b.rangeExpr = node.getRangeExpr() != null ? EditorExpr.fromExprNode(node.getRangeExpr()) : null;
+        b.volumeExpr = node.getVolumeExpr() != null ? EditorExpr.fromExprNode(node.getVolumeExpr()) : null;
+        if (b.op == BlockOp.BARITONE_MINE && b.args.isEmpty()) {
+            b.args.add(b.itemIdExpr != null ? b.itemIdExpr.deepCopy() : EditorExpr.string("minecraft:diamond_ore"));
+            b.itemIdExpr = b.args.get(0);
+        }
         return b;
     }
 
@@ -109,7 +129,11 @@ public final class EditorBlock {
                 .customBlockName(customBlockName)
                 .message(message)
                 .logicalKey(logicalKey)
-                .logLevel(logLevel);
+                .logLevel(logLevel)
+                .actionMode(actionMode)
+                .actionTarget(actionTarget)
+                .secondaryTarget(secondaryTarget)
+                .keyCombo(keyCombo);
         if (condition != null) b.condition(condition.toExprNode());
         if (countExpr != null) b.countExpr(countExpr.toExprNode());
         if (fromExpr != null) b.fromExpr(fromExpr.toExprNode());
@@ -118,11 +142,23 @@ public final class EditorBlock {
         if (ticksExpr != null) b.ticksExpr(ticksExpr.toExprNode());
         if (valueExpr != null) b.valueExpr(valueExpr.toExprNode());
         if (indexExpr != null) b.indexExpr(indexExpr.toExprNode());
-        if (itemIdExpr != null) b.itemIdExpr(itemIdExpr.toExprNode());
+        if (op == BlockOp.BARITONE_MINE && !args.isEmpty()) {
+            EditorExpr first = args.get(0);
+            b.itemIdExpr(first != null
+                    ? first.toExprNode()
+                    : com.macroblocks.core.ir.ExprNode.builder(com.macroblocks.core.ir.ExprOp.CONST_STRING)
+                            .stringValue("").build());
+        } else if (itemIdExpr != null) {
+            b.itemIdExpr(itemIdExpr.toExprNode());
+        }
         if (slotExpr != null) b.slotExpr(slotExpr.toExprNode());
         if (yawExpr != null) b.yawExpr(yawExpr.toExprNode());
         if (pitchExpr != null) b.pitchExpr(pitchExpr.toExprNode());
         if (durationTicksExpr != null) b.durationTicksExpr(durationTicksExpr.toExprNode());
+        if (targetPosExpr != null) b.targetPosExpr(targetPosExpr.toExprNode());
+        if (toSlotExpr != null) b.toSlotExpr(toSlotExpr.toExprNode());
+        if (rangeExpr != null) b.rangeExpr(rangeExpr.toExprNode());
+        if (volumeExpr != null) b.volumeExpr(volumeExpr.toExprNode());
 
         List<BlockNode> doList = new ArrayList<BlockNode>(doBlocks.size());
         for (EditorBlock child : doBlocks) {
@@ -138,7 +174,15 @@ public final class EditorBlock {
 
         List<com.macroblocks.core.ir.ExprNode> argNodes = new ArrayList<com.macroblocks.core.ir.ExprNode>(args.size());
         for (EditorExpr arg : args) {
-            argNodes.add(arg.toExprNode());
+            if (arg != null) {
+                argNodes.add(arg.toExprNode());
+            } else if (op == BlockOp.BARITONE_MINE) {
+                argNodes.add(com.macroblocks.core.ir.ExprNode.builder(com.macroblocks.core.ir.ExprOp.CONST_STRING)
+                        .stringValue("").build());
+            } else {
+                argNodes.add(com.macroblocks.core.ir.ExprNode.builder(com.macroblocks.core.ir.ExprOp.CONST_NUMBER)
+                        .numberValue(0.0).build());
+            }
         }
         b.args(argNodes);
         return b.build();
@@ -164,7 +208,7 @@ public final class EditorBlock {
         copy.indexExpr = indexExpr != null ? indexExpr.deepCopy() : null;
         copy.customBlockName = customBlockName;
         for (EditorExpr arg : args) {
-            copy.args.add(arg.deepCopy());
+            copy.args.add(arg != null ? arg.deepCopy() : null);
         }
         copy.message = message;
         copy.logicalKey = logicalKey;
@@ -174,6 +218,14 @@ public final class EditorBlock {
         copy.pitchExpr = pitchExpr != null ? pitchExpr.deepCopy() : null;
         copy.durationTicksExpr = durationTicksExpr != null ? durationTicksExpr.deepCopy() : null;
         copy.logLevel = logLevel;
+        copy.actionMode = actionMode;
+        copy.actionTarget = actionTarget;
+        copy.secondaryTarget = secondaryTarget;
+        copy.keyCombo = keyCombo;
+        copy.targetPosExpr = targetPosExpr != null ? targetPosExpr.deepCopy() : null;
+        copy.toSlotExpr = toSlotExpr != null ? toSlotExpr.deepCopy() : null;
+        copy.rangeExpr = rangeExpr != null ? rangeExpr.deepCopy() : null;
+        copy.volumeExpr = volumeExpr != null ? volumeExpr.deepCopy() : null;
         return copy;
     }
 
@@ -222,6 +274,7 @@ public final class EditorBlock {
             case WAIT_UNTIL:
             case YIELD:
             case LOG:
+            case DISPLAY:
             case BROADCAST:
                 return 0xFF2D6CC0; // Flow: Lapis Blue
             case BREAK:
@@ -242,7 +295,14 @@ public final class EditorBlock {
             case SEND_CHAT:
             case RUN_COMMAND:
             case DROP_ITEM:
+            case CHAT_ACTION:
+            case SESSION_ACTION:
                 return 0xFFB91C3C; // Sensitive Actions: Redstone Crimson
+            case BARITONE_GOTO:
+            case BARITONE_MINE:
+            case BARITONE_TASK:
+            case BARITONE_FOLLOW:
+                return 0xFF256D7B; // Optional Baritone pathing: Deep Prismarine Teal
             default:
                 return 0xFF2E8B57; // Actions: Emerald Green
         }
@@ -426,5 +486,69 @@ public final class EditorBlock {
 
     public void setLogLevel(LogLevel logLevel) {
         this.logLevel = logLevel;
+    }
+
+    public String getActionMode() {
+        return actionMode;
+    }
+
+    public void setActionMode(String actionMode) {
+        this.actionMode = actionMode;
+    }
+
+    public String getActionTarget() {
+        return actionTarget;
+    }
+
+    public void setActionTarget(String actionTarget) {
+        this.actionTarget = actionTarget;
+    }
+
+    public String getSecondaryTarget() {
+        return secondaryTarget;
+    }
+
+    public void setSecondaryTarget(String secondaryTarget) {
+        this.secondaryTarget = secondaryTarget;
+    }
+
+    public String getKeyCombo() {
+        return keyCombo;
+    }
+
+    public void setKeyCombo(String keyCombo) {
+        this.keyCombo = keyCombo;
+    }
+
+    public EditorExpr getTargetPosExpr() {
+        return targetPosExpr;
+    }
+
+    public void setTargetPosExpr(EditorExpr targetPosExpr) {
+        this.targetPosExpr = targetPosExpr;
+    }
+
+    public EditorExpr getToSlotExpr() {
+        return toSlotExpr;
+    }
+
+    public void setToSlotExpr(EditorExpr toSlotExpr) {
+        this.toSlotExpr = toSlotExpr;
+    }
+
+    public EditorExpr getRangeExpr() {
+        return rangeExpr;
+    }
+
+    public void setRangeExpr(EditorExpr rangeExpr) {
+        this.rangeExpr = rangeExpr;
+    }
+
+    public EditorExpr getVolumeExpr() {
+        return volumeExpr;
+    }
+
+    public void setVolumeExpr(EditorExpr volumeExpr) {
+        this.volumeExpr = volumeExpr;
     }
 }

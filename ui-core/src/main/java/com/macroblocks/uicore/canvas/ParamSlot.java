@@ -1,9 +1,15 @@
 package com.macroblocks.uicore.canvas;
 
 import com.macroblocks.core.ir.ExprOp;
+import com.macroblocks.core.ir.InfoCatalog;
+import com.macroblocks.uicore.editor.GameIdCategory;
 import com.macroblocks.uicore.model.EditorBlock;
+import com.macroblocks.uicore.model.EditorCustomDef;
 import com.macroblocks.uicore.model.EditorExpr;
 import com.macroblocks.uicore.model.EditorThread;
+
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Interactive parameter chip or expression slot inside a rendered Hat, Statement, or Expression block.
@@ -14,9 +20,12 @@ public final class ParamSlot {
         NUMBER,
         ENUM_CYCLE,
         BOOL_TOGGLE,
+        DROPDOWN,
+        KEY_CAPTURE,
         EXPR_SLOT,
         VAR_SLOT,
-        LOCAL_VAR_SOURCE
+        LOCAL_VAR_SOURCE,
+        COMPACT_ACTION
     }
 
     public enum SlotShape {
@@ -52,6 +61,7 @@ public final class ParamSlot {
     private final boolean listVarOnly;
     private final EditorThread ownerThread;
     private final EditorBlock ownerBlock;
+    private final EditorCustomDef ownerCustomDef;
     private final EditorExpr parentExpr;
     private final int slotIndexInOwner;
     private final boolean editingLive;
@@ -60,6 +70,9 @@ public final class ParamSlot {
     private final ExprGetter exprGetter;
     private final ExprSetter exprSetter;
     private final ActionCallback cycleOrToggle;
+    private final List<InfoCatalog.Option> dropdownOptions;
+    private final InfoCatalog.BadgeKind badgeKind;
+    private final GameIdCategory gameIdCategory;
 
     public ParamSlot(
             Rect bounds,
@@ -166,6 +179,117 @@ public final class ParamSlot {
             ExprSetter exprSetter,
             ActionCallback cycleOrToggle
     ) {
+        this(
+                bounds,
+                kind,
+                slotShape,
+                acceptsAnyExpr,
+                listVarOnly,
+                ownerThread,
+                ownerBlock,
+                parentExpr,
+                slotIndexInOwner,
+                editingLive,
+                textGetter,
+                textSetter,
+                exprGetter,
+                exprSetter,
+                cycleOrToggle,
+                Collections.<InfoCatalog.Option>emptyList(),
+                InfoCatalog.BadgeKind.ENUM
+        );
+    }
+
+    public ParamSlot(
+            Rect bounds,
+            ParamKind kind,
+            SlotShape slotShape,
+            boolean acceptsAnyExpr,
+            boolean listVarOnly,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            EditorExpr parentExpr,
+            int slotIndexInOwner,
+            boolean editingLive,
+            StringGetter textGetter,
+            StringSetter textSetter,
+            ExprGetter exprGetter,
+            ExprSetter exprSetter,
+            ActionCallback cycleOrToggle,
+            List<InfoCatalog.Option> dropdownOptions,
+            InfoCatalog.BadgeKind badgeKind
+    ) {
+        this(
+                bounds,
+                kind,
+                slotShape,
+                acceptsAnyExpr,
+                listVarOnly,
+                ownerThread,
+                ownerBlock,
+                parentExpr,
+                slotIndexInOwner,
+                editingLive,
+                textGetter,
+                textSetter,
+                exprGetter,
+                exprSetter,
+                cycleOrToggle,
+                dropdownOptions,
+                badgeKind,
+                GameIdCategory.NONE
+        );
+    }
+
+    public ParamSlot(
+            Rect bounds,
+            ParamKind kind,
+            SlotShape slotShape,
+            boolean acceptsAnyExpr,
+            boolean listVarOnly,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            EditorExpr parentExpr,
+            int slotIndexInOwner,
+            boolean editingLive,
+            StringGetter textGetter,
+            StringSetter textSetter,
+            ExprGetter exprGetter,
+            ExprSetter exprSetter,
+            ActionCallback cycleOrToggle,
+            List<InfoCatalog.Option> dropdownOptions,
+            InfoCatalog.BadgeKind badgeKind,
+            GameIdCategory gameIdCategory
+    ) {
+        this(
+                bounds, kind, slotShape, acceptsAnyExpr, listVarOnly,
+                ownerThread, ownerBlock, null, parentExpr, slotIndexInOwner, editingLive,
+                textGetter, textSetter, exprGetter, exprSetter, cycleOrToggle,
+                dropdownOptions, badgeKind, gameIdCategory
+        );
+    }
+
+    public ParamSlot(
+            Rect bounds,
+            ParamKind kind,
+            SlotShape slotShape,
+            boolean acceptsAnyExpr,
+            boolean listVarOnly,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            EditorCustomDef ownerCustomDef,
+            EditorExpr parentExpr,
+            int slotIndexInOwner,
+            boolean editingLive,
+            StringGetter textGetter,
+            StringSetter textSetter,
+            ExprGetter exprGetter,
+            ExprSetter exprSetter,
+            ActionCallback cycleOrToggle,
+            List<InfoCatalog.Option> dropdownOptions,
+            InfoCatalog.BadgeKind badgeKind,
+            GameIdCategory gameIdCategory
+    ) {
         this.bounds = bounds;
         this.kind = kind;
         this.slotShape = slotShape == null ? SlotShape.RECT : slotShape;
@@ -173,6 +297,7 @@ public final class ParamSlot {
         this.listVarOnly = listVarOnly;
         this.ownerThread = ownerThread;
         this.ownerBlock = ownerBlock;
+        this.ownerCustomDef = ownerCustomDef;
         this.parentExpr = parentExpr;
         this.slotIndexInOwner = slotIndexInOwner;
         this.editingLive = editingLive;
@@ -181,6 +306,9 @@ public final class ParamSlot {
         this.exprGetter = exprGetter;
         this.exprSetter = exprSetter;
         this.cycleOrToggle = cycleOrToggle;
+        this.dropdownOptions = dropdownOptions == null ? Collections.<InfoCatalog.Option>emptyList() : dropdownOptions;
+        this.badgeKind = badgeKind == null ? InfoCatalog.BadgeKind.ENUM : badgeKind;
+        this.gameIdCategory = gameIdCategory == null ? GameIdCategory.NONE : gameIdCategory;
     }
 
     public Rect getBounds() {
@@ -233,6 +361,10 @@ public final class ParamSlot {
         return ownerBlock;
     }
 
+    public EditorCustomDef getOwnerCustomDef() {
+        return ownerCustomDef;
+    }
+
     public EditorExpr getParentExpr() {
         return parentExpr;
     }
@@ -269,5 +401,17 @@ public final class ParamSlot {
         if (cycleOrToggle != null) {
             cycleOrToggle.run();
         }
+    }
+
+    public List<InfoCatalog.Option> getDropdownOptions() {
+        return dropdownOptions;
+    }
+
+    public InfoCatalog.BadgeKind getBadgeKind() {
+        return badgeKind;
+    }
+
+    public GameIdCategory getGameIdCategory() {
+        return gameIdCategory;
     }
 }

@@ -16,14 +16,21 @@ public final class LifecycleConfig {
         CONTINUE
     }
 
+    public enum InputArbitrationPolicy {
+        SCRIPT_FIRST,
+        PLAYER_FIRST
+    }
+
     private final GuiOpenBehavior guiOpenBehavior;
     private final UnfocusedBehavior unfocusedBehavior;
     private final boolean stopOnWorldChangeOrDeath;
+    private final InputArbitrationPolicy inputArbitrationPolicy;
 
     private LifecycleConfig(Builder builder) {
         this.guiOpenBehavior = builder.guiOpenBehavior;
         this.unfocusedBehavior = builder.unfocusedBehavior;
         this.stopOnWorldChangeOrDeath = builder.stopOnWorldChangeOrDeath;
+        this.inputArbitrationPolicy = builder.inputArbitrationPolicy;
     }
 
     public static LifecycleConfig defaults() {
@@ -46,10 +53,15 @@ public final class LifecycleConfig {
         return stopOnWorldChangeOrDeath;
     }
 
+    public InputArbitrationPolicy getInputArbitrationPolicy() {
+        return inputArbitrationPolicy;
+    }
+
     public static final class Builder {
         private GuiOpenBehavior guiOpenBehavior = GuiOpenBehavior.PAUSE_WORLD_INPUTS;
         private UnfocusedBehavior unfocusedBehavior = UnfocusedBehavior.PAUSE;
         private boolean stopOnWorldChangeOrDeath = true;
+        private InputArbitrationPolicy inputArbitrationPolicy = InputArbitrationPolicy.SCRIPT_FIRST;
 
         private Builder() {
         }
@@ -66,6 +78,13 @@ public final class LifecycleConfig {
 
         public Builder stopOnWorldChangeOrDeath(boolean stopOnWorldChangeOrDeath) {
             this.stopOnWorldChangeOrDeath = stopOnWorldChangeOrDeath;
+            return this;
+        }
+
+        public Builder inputArbitrationPolicy(InputArbitrationPolicy inputArbitrationPolicy) {
+            this.inputArbitrationPolicy = inputArbitrationPolicy == null
+                    ? InputArbitrationPolicy.SCRIPT_FIRST
+                    : inputArbitrationPolicy;
             return this;
         }
 

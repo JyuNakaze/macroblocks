@@ -2,5 +2,8 @@
   "key.category.macroblocks.main": "MacroBlocks",
   "key.macroblocks.kill_switch": "紧急停止所有脚本",
   "key.macroblocks.toggle_hud": "切换调试 HUD",
-  "key.macroblocks.open_editor": "打开积木编辑器"
+  "key.macroblocks.open_editor": "打开指令编辑器",
+  "modmenu.nameTranslation.macroblocks": "MacroBlocks",
+  "modmenu.summaryTranslation.macroblocks": "纯客户端可视化指令块宏编程模组",
+  "modmenu.descriptionTranslation.macroblocks": "基于可视化指令块的纯客户端自动化宏编程模组。内置无限缩放画布、流程/运算/信息/动作/变量/列表/自定义指令封装，支持 20Hz 协程调度、输入仲裁与 Baritone 联动。"
 }

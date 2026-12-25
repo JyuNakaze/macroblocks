@@ -2,5 +2,8 @@
   "key.category.macroblocks.main": "MacroBlocks",
   "key.macroblocks.kill_switch": "Emergency Kill Switch",
   "key.macroblocks.toggle_hud": "Toggle Debug HUD",
-  "key.macroblocks.open_editor": "Open Block Editor"
+  "key.macroblocks.open_editor": "Open Instruction Editor",
+  "modmenu.nameTranslation.macroblocks": "MacroBlocks",
+  "modmenu.summaryTranslation.macroblocks": "Client-side visual instruction-block macro automation mod",
+  "modmenu.descriptionTranslation.macroblocks": "A pure client-side visual automation mod with an infinite zoomable canvas, flow/math/info/action/variable/list/custom instruction encapsulation, a 20Hz cooperative scheduler, input arbitration, and optional Baritone integration."
 }

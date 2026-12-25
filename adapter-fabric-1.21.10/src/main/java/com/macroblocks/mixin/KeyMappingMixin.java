@@ -29,9 +29,23 @@ public abstract class KeyMappingMixin implements KeyMappingAccess {
 
     @Inject(method = "isDown", at = @At("RETURN"), cancellable = true)
     private void macroblocks$mergeVirtualKeyDown(CallbackInfoReturnable<Boolean> cir) {
-        if (!cir.getReturnValueZ()
-                && VirtualInputState.getInstance().isVirtualKeyEffective((KeyMapping) (Object) this)) {
+        KeyMapping self = (KeyMapping) (Object) this;
+        VirtualInputState state = VirtualInputState.getInstance();
+        if (state.isMappingSuppressed(self)) {
+            cir.setReturnValue(false);
+            return;
+        }
+        if (!cir.getReturnValueZ() && state.isVirtualKeyEffective(self)) {
             cir.setReturnValue(true);
+        }
+    }
+
+    @Inject(method = "consumeClick", at = @At("HEAD"), cancellable = true)
+    private void macroblocks$suppressConflictingClick(CallbackInfoReturnable<Boolean> cir) {
+        KeyMapping self = (KeyMapping) (Object) this;
+        if (VirtualInputState.getInstance().isMappingSuppressed(self)) {
+            this.clickCount = 0;
+            cir.setReturnValue(false);
         }
     }
 }

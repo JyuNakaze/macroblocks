@@ -8,7 +8,8 @@ public final class SecurityFinding {
         SEND_CHAT,
         RUN_COMMAND,
         DROP_ITEM,
-        KEY_DROP
+        KEY_DROP,
+        SESSION_DISCONNECT
     }
 
     public enum Severity {

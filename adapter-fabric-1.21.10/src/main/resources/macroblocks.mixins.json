@@ -5,8 +5,11 @@
 	"client": [
 		"KeyMappingMixin",
 		"KeyboardHandlerMixin",
+		"KeyboardHandlerInvoker",
 		"MouseHandlerMixin",
-		"GameRendererMixin"
+		"MouseHandlerInvoker",
+		"GameRendererMixin",
+		"GuiMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

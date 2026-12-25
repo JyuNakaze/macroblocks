@@ -1,5 +1,6 @@
 package com.macroblocks.uicore.editor;
 
+import com.macroblocks.core.ir.InfoCatalog;
 import com.macroblocks.uicore.render.IRenderContext;
 
 /**
@@ -142,5 +143,130 @@ public final class UiIcons {
         rc.fillRect(x + 3, y + 10, 3, 2, color);
         rc.fillRect(x + 2, y + 11, 2, 2, color);
         rc.fillRect(x + 2, y + 13, 1, 1, color);
+    }
+
+    /**
+     * Draws a 9x9px rounded-corner pure-symbol type badge per BLOCK_DESIGN_SPEC.md section 5.1.
+     */
+    public static void drawTypeBadge(IRenderContext rc, int x, int y, InfoCatalog.BadgeKind kind, boolean dimmed) {
+        if (kind == null || kind == InfoCatalog.BadgeKind.ENUM) {
+            return;
+        }
+        int bg;
+        int fg;
+        switch (kind) {
+            case NUMBER:
+                bg = 0xFF2E9BF0;
+                fg = 0xFF0B1220;
+                break;
+            case VEC3:
+                bg = 0xFFF59E0B;
+                fg = 0xFF0B1220;
+                break;
+            case BOOLEAN:
+                bg = 0xFFEAB308;
+                fg = 0xFF0B1220;
+                break;
+            case STRING:
+                bg = 0xFF22C55E;
+                fg = 0xFF0B1220;
+                break;
+            case LIST:
+                bg = 0xFFA855F7;
+                fg = 0xFFF8FAFC;
+                break;
+            default:
+                return;
+        }
+        if (dimmed) {
+            bg = dimBadgeColor(bg);
+            fg = dimBadgeColor(fg);
+        }
+        // Rounded 9x9 badge body (cut 1px corners)
+        rc.fillRect(x + 1, y, 7, 9, bg);
+        rc.fillRect(x, y + 1, 9, 7, bg);
+
+        switch (kind) {
+            case NUMBER:
+                // Compact '#' glyph
+                rc.fillRect(x + 3, y + 2, 1, 5, fg);
+                rc.fillRect(x + 5, y + 2, 1, 5, fg);
+                rc.fillRect(x + 2, y + 3, 5, 1, fg);
+                rc.fillRect(x + 2, y + 5, 5, 1, fg);
+                break;
+            case VEC3:
+                // Compact '↗' glyph
+                rc.fillRect(x + 4, y + 2, 3, 1, fg);
+                rc.fillRect(x + 6, y + 2, 1, 3, fg);
+                rc.fillRect(x + 5, y + 3, 1, 1, fg);
+                rc.fillRect(x + 4, y + 4, 1, 1, fg);
+                rc.fillRect(x + 3, y + 5, 1, 1, fg);
+                rc.fillRect(x + 2, y + 6, 1, 1, fg);
+                break;
+            case BOOLEAN:
+                // Compact hollow diamond '◇'
+                rc.fillRect(x + 4, y + 2, 1, 1, fg);
+                rc.fillRect(x + 3, y + 3, 1, 1, fg);
+                rc.fillRect(x + 5, y + 3, 1, 1, fg);
+                rc.fillRect(x + 2, y + 4, 1, 1, fg);
+                rc.fillRect(x + 6, y + 4, 1, 1, fg);
+                rc.fillRect(x + 3, y + 5, 1, 1, fg);
+                rc.fillRect(x + 5, y + 5, 1, 1, fg);
+                rc.fillRect(x + 4, y + 6, 1, 1, fg);
+                break;
+            case STRING:
+                // Compact 'Aa' pixel glyph inside 9x9
+                // 'A' (cols 1..3)
+                rc.fillRect(x + 2, y + 2, 1, 1, fg);
+                rc.fillRect(x + 1, y + 3, 1, 4, fg);
+                rc.fillRect(x + 3, y + 3, 1, 4, fg);
+                rc.fillRect(x + 2, y + 4, 1, 1, fg);
+                // 'a' (cols 5..7)
+                rc.fillRect(x + 5, y + 3, 2, 1, fg);
+                rc.fillRect(x + 7, y + 4, 1, 3, fg);
+                rc.fillRect(x + 5, y + 4, 2, 1, fg);
+                rc.fillRect(x + 5, y + 5, 1, 2, fg);
+                rc.fillRect(x + 6, y + 6, 1, 1, fg);
+                break;
+            case LIST:
+                // Compact '≡' three horizontal bars
+                rc.fillRect(x + 2, y + 2, 5, 1, fg);
+                rc.fillRect(x + 2, y + 4, 5, 1, fg);
+                rc.fillRect(x + 2, y + 6, 5, 1, fg);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /**
+     * Draws a crisp 5x3px chevron arrow pointing down (or up when expanded).
+     */
+    public static void drawChevron(IRenderContext rc, int x, int y, boolean up, int color) {
+        if (up) {
+            rc.fillRect(x + 2, y, 1, 1, color);
+            rc.fillRect(x + 1, y + 1, 1, 1, color);
+            rc.fillRect(x + 3, y + 1, 1, 1, color);
+            rc.fillRect(x, y + 2, 1, 1, color);
+            rc.fillRect(x + 4, y + 2, 1, 1, color);
+        } else {
+            rc.fillRect(x, y, 1, 1, color);
+            rc.fillRect(x + 4, y, 1, 1, color);
+            rc.fillRect(x + 1, y + 1, 1, 1, color);
+            rc.fillRect(x + 3, y + 1, 1, 1, color);
+            rc.fillRect(x + 2, y + 2, 1, 1, color);
+        }
+    }
+
+    private static int dimBadgeColor(int argb) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = (argb >>> 16) & 0xFF;
+        int g = (argb >>> 8) & 0xFF;
+        int b = argb & 0xFF;
+        int avg = (r + g + b) / 3;
+        r = Math.max(12, ((r + avg * 2) / 3) * 3 / 4);
+        g = Math.max(12, ((g + avg * 2) / 3) * 3 / 4);
+        b = Math.max(12, ((b + avg * 2) / 3) * 3 / 4);
+        return (a << 24) | (r << 16) | (g << 8) | b;
     }
 }

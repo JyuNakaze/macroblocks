@@ -5,7 +5,10 @@ import com.macroblocks.core.ir.BlockOp;
 import com.macroblocks.core.ir.CustomBlockDef;
 import com.macroblocks.core.ir.CustomBlockPackager;
 import com.macroblocks.core.ir.CustomBlockParam;
+import com.macroblocks.core.ir.CustomBlockPart;
 import com.macroblocks.core.ir.ExprOp;
+import com.macroblocks.core.ir.InfoCatalog;
+import com.macroblocks.core.ir.IrSerializer;
 import com.macroblocks.core.ir.ScriptIr;
 import com.macroblocks.core.ir.VariableDef;
 import com.macroblocks.core.validation.PreflightReport;
@@ -19,6 +22,7 @@ import com.macroblocks.uicore.canvas.Rect;
 import com.macroblocks.uicore.canvas.SnapTarget;
 import com.macroblocks.uicore.input.UiKeyCodes;
 import com.macroblocks.uicore.model.EditorBlock;
+import com.macroblocks.uicore.model.EditorCustomDef;
 import com.macroblocks.uicore.model.EditorDocument;
 import com.macroblocks.uicore.model.EditorExpr;
 import com.macroblocks.uicore.model.EditorThread;
@@ -34,6 +38,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -79,12 +84,59 @@ public final class BlockEditorController {
         NONE,
         PAN_CANVAS,
         THREAD_HAT,
+        CUSTOM_DEF_HAT,
         CANVAS_BLOCK,
         CANVAS_EXPR,
         SLOT_EXPR,
         PALETTE_THREAD,
         PALETTE_BLOCK,
-        PALETTE_EXPR
+        PALETTE_EXPR,
+        MARQUEE_SELECT,
+        MULTI_GROUP
+    }
+
+    public enum CustomWizardMode {
+        NONE,
+        ENTER_NAME,
+        BUILDER,
+        ADD_TEXT,
+        ADD_PARAM
+    }
+
+    private static final class GroupThreadItem {
+        final EditorThread thread;
+        final double originX;
+        final double originY;
+
+        GroupThreadItem(EditorThread thread, double originX, double originY) {
+            this.thread = thread;
+            this.originX = originX;
+            this.originY = originY;
+        }
+    }
+
+    private static final class GroupStackItem {
+        final FloatingStack stack;
+        final double originX;
+        final double originY;
+
+        GroupStackItem(FloatingStack stack, double originX, double originY) {
+            this.stack = stack;
+            this.originX = originX;
+            this.originY = originY;
+        }
+    }
+
+    private static final class GroupExprItem {
+        final FloatingExpr floatingExpr;
+        final double originX;
+        final double originY;
+
+        GroupExprItem(FloatingExpr floatingExpr, double originX, double originY) {
+            this.floatingExpr = floatingExpr;
+            this.originX = originX;
+            this.originY = originY;
+        }
     }
 
     private static final class RailButton {
@@ -222,12 +274,35 @@ public final class BlockEditorController {
     private Rect zoomInRect = new Rect(0, 0, 0, 0);
     private Rect zoomFitRect = new Rect(0, 0, 0, 0);
 
-    // Selection state
+    // Selection state (single legacy fields kept synced when exactly 1 item is selected)
     private EditorThread selectedThread;
     private EditorBlock selectedBlock;
     private List<EditorBlock> selectedParentList;
     private int selectedIndexInParent = -1;
     private FloatingExpr selectedFloatingExpr;
+
+    // Multi-selection state (identity-matched lists)
+    private final List<EditorThread> selectedThreads = new ArrayList<EditorThread>();
+    private final List<EditorBlock> selectedBlocks = new ArrayList<EditorBlock>();
+    private final List<FloatingExpr> selectedFloatingExprs = new ArrayList<FloatingExpr>();
+
+    // Right-drag marquee box-select state
+    private boolean marqueeAdditive;
+    private double marqueeCurX;
+    private double marqueeCurY;
+    private final List<EditorThread> marqueeBaseThreads = new ArrayList<EditorThread>();
+    private final List<EditorBlock> marqueeBaseBlocks = new ArrayList<EditorBlock>();
+    private final List<FloatingExpr> marqueeBaseExprs = new ArrayList<FloatingExpr>();
+
+    // Multi-group drag state
+    private final List<GroupThreadItem> groupDragThreads = new ArrayList<GroupThreadItem>();
+    private final List<GroupStackItem> groupDragStacks = new ArrayList<GroupStackItem>();
+    private final List<GroupExprItem> groupDragExprs = new ArrayList<GroupExprItem>();
+    private EditorThread pendingCollapseThread;
+    private EditorBlock pendingCollapseBlock;
+    private BlockLayoutEngine.BlockLayout pendingCollapseBlockLayout;
+    private FloatingExpr pendingCollapseExpr;
+    private boolean ctrlHeld;
 
     // Floating action buttons, variable management dialog & inline shape
     private Rect dupSingleButtonRect = new Rect(0, 0, 0, 0);
@@ -243,6 +318,7 @@ public final class BlockEditorController {
     private EditorExpr liveEditTargetExpr;
     private EditorThread liveEditTargetThread;
     private EditorBlock liveEditTargetBlock;
+    private EditorCustomDef liveEditTargetCustomDef;
     private EditorExpr liveEditTargetParentExpr;
     private int liveEditTargetSlotIndex = -1;
 
@@ -258,7 +334,92 @@ public final class BlockEditorController {
     private Rect quickFixPopupRect = new Rect(0, 0, 0, 0);
     private final List<Rect> quickFixSuggestionRects = new ArrayList<Rect>();
     private Rect quickFixReplaceAllRect = new Rect(0, 0, 0, 0);
+
+    // Dropdown popup state (BLOCK_DESIGN_SPEC.md section 5)
+    private static final int DROPDOWN_ROW_HEIGHT = 16;
+    private static final int DROPDOWN_MAX_VISIBLE_ROWS = 6;
+    private static final int DROPDOWN_SCROLLBAR_WIDTH = 6;
+    private EditorThread activeDropdownThread;
+    private EditorBlock activeDropdownBlock;
+    private EditorExpr activeDropdownExpr;
+    private int activeDropdownSlotIndex = -1;
+    private List<InfoCatalog.Option> activeDropdownOptions = Collections.emptyList();
+    private int activeDropdownScroll = 0;
+    private int activeDropdownHighlight = -1;
+    private boolean activeDropdownDraggingThumb = false;
+    private int activeDropdownThumbDragOffsetY = 0;
+    private Rect dropdownTriggerScreenRect = new Rect(0, 0, 0, 0);
+    private Rect dropdownMenuRect = new Rect(0, 0, 0, 0);
+    private Rect dropdownScrollbarTrackRect = new Rect(0, 0, 0, 0);
+    private Rect dropdownScrollbarThumbRect = new Rect(0, 0, 0, 0);
+    private boolean dropdownFlippedUp = false;
+    private float activeDropdownScale = 1.0f;
+    private int dropdownLogicalW = 0;
+    private int dropdownLogicalH = 0;
+    private int lastRenderMouseX = -1000;
+    private int lastRenderMouseY = -1000;
     private boolean quickFixReplaceAll = false;
+
+    // Key capture state (raw key chord recording & physical key detection)
+    private EditorThread activeKeyCaptureThread;
+    private EditorBlock activeKeyCaptureBlock;
+    private EditorExpr activeKeyCaptureExpr;
+    private int activeKeyCaptureSlotIndex = -1;
+    private final Set<String> keyCaptureHeldTokens = new LinkedHashSet<String>();
+    private final Set<String> keyCaptureChordTokens = new LinkedHashSet<String>();
+    private Rect activeKeyCaptureScreenRect = new Rect(0, 0, 0, 0);
+
+    // Exit confirmation dialog state
+    private String cleanDocumentSnapshot = "";
+    private boolean exitConfirmDialogOpen = false;
+    private Rect exitDialogRect = new Rect(0, 0, 0, 0);
+    private Rect exitDialogSaveRect = new Rect(0, 0, 0, 0);
+    private Rect exitDialogDiscardRect = new Rect(0, 0, 0, 0);
+    private Rect exitDialogCancelRect = new Rect(0, 0, 0, 0);
+
+    // Custom instruction creation wizard & purple definition hat state (函数封装.mp4)
+    private EditorCustomDef selectedCustomDef;
+    private EditorCustomDef draggedCustomDef;
+    private double customDefOriginX;
+    private double customDefOriginY;
+    private Rect createCustomButtonRect = new Rect(0, 0, 0, 0);
+    private CustomWizardMode customWizardMode = CustomWizardMode.NONE;
+    private String customWizardName = "";
+    private final List<CustomBlockPart> customWizardParts = new ArrayList<CustomBlockPart>();
+    private String customWizardInput = "";
+    private String customWizardError = "";
+    private Rect wizDialogRect = new Rect(0, 0, 0, 0);
+    private Rect wizBtnCancelRect = new Rect(0, 0, 0, 0);
+    private Rect wizBtnConfirmRect = new Rect(0, 0, 0, 0);
+    private Rect wizBtnAddTextRect = new Rect(0, 0, 0, 0);
+    private Rect wizBtnAddParamRect = new Rect(0, 0, 0, 0);
+    private Rect wizBtnUndoPartRect = new Rect(0, 0, 0, 0);
+    private Rect wizInputBoxRect = new Rect(0, 0, 0, 0);
+    private Rect wizPreviewRect = new Rect(0, 0, 0, 0);
+
+    // Custom instruction deletion confirmation modal state
+    private EditorCustomDef pendingDeleteCustomDef;
+    private int pendingDeleteCustomDefUsages;
+    private boolean pendingDeleteCustomDefSnapshotPushed;
+    private Rect customDeleteDialogRect = new Rect(0, 0, 0, 0);
+    private Rect customDeleteConfirmRect = new Rect(0, 0, 0, 0);
+    private Rect customDeleteCancelRect = new Rect(0, 0, 0, 0);
+
+    // Game ID Chinese autocomplete popup state
+    private static final int SUGGEST_MAX_RESULTS = 30;
+    private GameIdCategory activeSuggestCategory = GameIdCategory.NONE;
+    private List<GameIdSuggestion> activeSuggestions = Collections.emptyList();
+    private int activeSuggestScroll = 0;
+    private int activeSuggestHighlight = 0;
+    private boolean suggestUserNavigated = false;
+    private boolean suggestDraggingThumb = false;
+    private int suggestThumbDragOffsetY = 0;
+    private Rect suggestMenuRect = new Rect(0, 0, 0, 0);
+    private Rect suggestScrollbarTrackRect = new Rect(0, 0, 0, 0);
+    private Rect suggestScrollbarThumbRect = new Rect(0, 0, 0, 0);
+    private float activeSuggestScale = 1.0f;
+    private int suggestLogicalW = 0;
+    private int suggestLogicalH = 0;
 
     // Drag state
     private DragKind dragKind = DragKind.NONE;
@@ -310,6 +471,7 @@ public final class BlockEditorController {
                 ScriptIr ir = host.loadScript(active);
                 this.document = EditorDocument.fromScriptIr(ir);
                 this.currentFileName = active;
+                markDocumentClean();
                 setStatus("已加载 " + active, 0xFF4ADE80);
                 return;
             } catch (Exception e) {
@@ -319,6 +481,7 @@ public final class BlockEditorController {
         String mcVer = host != null ? host.getMinecraftVersion() : "1.21.10";
         this.document = EditorDocument.createBlank("my_macro", mcVer);
         this.currentFileName = "my_macro.json";
+        markDocumentClean();
     }
 
     public void loadDocumentFromIr(ScriptIr ir, String fileName) {
@@ -329,9 +492,11 @@ public final class BlockEditorController {
         this.document = EditorDocument.fromScriptIr(ir);
         this.currentFileName = fileName;
         this.loadListOpen = false;
+        clearCustomDeleteConfirm();
         viewport.reset();
         syncPaletteWithDocument();
         revalidateDocument();
+        markDocumentClean();
         setStatus("已加载 " + (fileName != null ? fileName : ir.getScriptName()), 0xFF4ADE80);
     }
 
@@ -349,9 +514,11 @@ public final class BlockEditorController {
         }
         lastInlineClickTimeMs = 0L;
         inlineEditor.cancel();
+        clearSuggestPopup();
         clearLiveEditTarget();
         creatingVarActive = false;
         activeVarDialogName = null;
+        cancelKeyCapture();
     }
 
     private void clearLiveEditTarget() {
@@ -359,6 +526,7 @@ public final class BlockEditorController {
         liveEditTargetExpr = null;
         liveEditTargetThread = null;
         liveEditTargetBlock = null;
+        liveEditTargetCustomDef = null;
         liveEditTargetParentExpr = null;
         liveEditTargetSlotIndex = -1;
     }
@@ -377,6 +545,7 @@ public final class BlockEditorController {
             liveEditCanvasActive = true;
             liveEditTargetThread = slot.getOwnerThread();
             liveEditTargetBlock = slot.getOwnerBlock();
+            liveEditTargetCustomDef = slot.getOwnerCustomDef();
             liveEditTargetParentExpr = slot.getParentExpr();
             liveEditTargetSlotIndex = slot.getSlotIndexInOwner();
         }
@@ -390,6 +559,7 @@ public final class BlockEditorController {
                 liveEditTargetExpr,
                 liveEditTargetThread,
                 liveEditTargetBlock,
+                liveEditTargetCustomDef,
                 liveEditTargetParentExpr,
                 liveEditTargetSlotIndex,
                 inlineEditor.getText(),
@@ -436,6 +606,14 @@ public final class BlockEditorController {
         this.screenHeight = Math.max(250, height);
         BlockLayoutEngine.LiveEditOverlay liveEdit = buildLiveEditOverlay();
         BlockLayoutEngine.DragInsertPreview insertPreview = buildDragInsertPreview(rc);
+        layoutEngine.setCustomDefLookup(buildCustomDefLookup());
+        layoutEngine.setActiveKeyCapture(
+                activeKeyCaptureThread,
+                activeKeyCaptureBlock,
+                activeKeyCaptureExpr,
+                activeKeyCaptureSlotIndex,
+                UiKeyCodes.normalizeCombo(keyCaptureChordTokens)
+        );
         this.lastLayout = layoutEngine.compute(document, rc, liveEdit, insertPreview);
         if (liveEdit != null && this.lastLayout.liveEditBounds != null) {
             inlineEditor.setScreenBounds(worldToScreenRect(this.lastLayout.liveEditBounds));
@@ -454,9 +632,13 @@ public final class BlockEditorController {
         rebuildChromeHitboxes(rc);
         rebuildQuickFixLayout(rc);
         rebuildVarDialogLayout(rc);
+        rebuildExitDialogLayout();
+        rebuildCustomDeleteDialogLayout();
     }
 
     public void render(IRenderContext rc, int width, int height, int mouseX, int mouseY) {
+        this.lastRenderMouseX = mouseX;
+        this.lastRenderMouseY = mouseY;
         updateLayout(rc, width, height);
         updateHoverState(mouseX, mouseY);
 
@@ -479,14 +661,44 @@ public final class BlockEditorController {
             renderVarManageDialog(rc, mouseX, mouseY);
         }
 
-        // 5. Inline text editor overlay
+        // 5. Inline text editor overlay & Game ID autocomplete popup
         if (inlineEditor.isActive()) {
             renderInlineEditor(rc);
+            if (isSuggestPopupOpen()) {
+                renderActiveSuggestPopup(rc, mouseX, mouseY);
+            }
         }
 
-        // 6. Chinese hover tooltip card (when not actively dragging)
-        if (!dragActivated && hoveredTooltipTitle != null && !hoveredTooltipTitle.isEmpty()) {
+        // 6. Chinese hover tooltip card (when not actively dragging and no dropdown/modal open)
+        if (!dragActivated && !isDropdownOpen() && !isSuggestPopupOpen() && !exitConfirmDialogOpen
+                && !isCustomWizardOpen() && !isCustomDeleteConfirmOpen()
+                && hoveredTooltipTitle != null && !hoveredTooltipTitle.isEmpty()) {
             renderTooltipCard(rc);
+        }
+
+        // 6b. Active screen-space dropdown popup overlay (1.0x crisp scale)
+        if (isDropdownOpen()) {
+            ParamSlot activeSlot = findActiveDropdownSlot();
+            if (activeSlot == null) {
+                closeDropdown();
+            } else {
+                renderActiveDropdownMenu(rc, activeSlot, mouseX, mouseY);
+            }
+        }
+
+        // 6c. Exit confirmation modal dialog (above everything except active drag ghost)
+        if (exitConfirmDialogOpen) {
+            renderExitConfirmDialog(rc, mouseX, mouseY);
+        }
+
+        // 6d. Custom instruction creation wizard modal
+        if (isCustomWizardOpen()) {
+            renderCustomWizardDialog(rc, mouseX, mouseY);
+        }
+
+        // 6e. Custom instruction cascade-delete confirmation modal
+        if (isCustomDeleteConfirmOpen()) {
+            renderCustomDeleteConfirmDialog(rc, mouseX, mouseY);
         }
 
         // 7. Drag ghost overlay (highest z-order: above left rail & delete overlay)
@@ -500,7 +712,8 @@ public final class BlockEditorController {
         hoveredTooltipTitle = null;
         hoveredTooltipDescription = null;
 
-        if (dragActivated || activeQuickFixIssue != null || activeVarDialogName != null || inlineEditor.isActive()) {
+        if (dragActivated || activeQuickFixIssue != null || activeVarDialogName != null || inlineEditor.isActive()
+                || exitConfirmDialogOpen || isCustomDeleteConfirmOpen()) {
             return;
         }
 
@@ -542,7 +755,9 @@ public final class BlockEditorController {
                     if (pb.bounds.contains(mouseX, mouseY)) {
                         hoveredPaletteEntry = pb.entry;
                         hoveredTooltipTitle = pb.entry.getZhTitle();
-                        hoveredTooltipDescription = pb.entry.getZhDescription();
+                        hoveredTooltipDescription = isPaletteEntryLocked(pb.entry)
+                                ? pb.entry.getZhDescription() + "（未检测到 Baritone 模组，安装后自动解锁）"
+                                : pb.entry.getZhDescription();
                         hoveredAnchorY = pb.bounds.y;
                         return;
                     }
@@ -552,7 +767,7 @@ public final class BlockEditorController {
     }
 
     private int getPaletteListBottom() {
-        if (isVarOrListTab()) {
+        if (isVarOrListTab() || activeRailTab == RailTab.CUSTOM) {
             return Math.max(DRAWER_HEADER_HEIGHT + 20, screenHeight - DRAWER_ADD_FOOTER_HEIGHT);
         }
         return screenHeight - 4;
@@ -587,13 +802,18 @@ public final class BlockEditorController {
                 }
             }
             for (BlockLayoutEngine.FloatingExprLayout fel : lastLayout.floatingExprs) {
-                if (fel.floatingExpr != selectedFloatingExpr) {
+                if (!isFloatingExprSelected(fel.floatingExpr)) {
                     renderFloatingExpr(rc, fel);
                 }
             }
             for (BlockLayoutEngine.ThreadLayout tl : lastLayout.threads) {
-                if (tl.thread != selectedThread && !isDraggedThread(tl.thread)) {
+                if (!isThreadSelected(tl.thread) && !isDraggedThread(tl.thread)) {
                     renderThread(rc, tl);
+                }
+            }
+            for (BlockLayoutEngine.CustomDefLayout cdl : lastLayout.customDefs) {
+                if (cdl.customDef != selectedCustomDef && !isDraggedCustomDef(cdl.customDef)) {
+                    renderCustomDef(rc, cdl);
                 }
             }
             for (BlockLayoutEngine.FloatingStackLayout fl : lastLayout.floatingStacks) {
@@ -602,13 +822,18 @@ public final class BlockEditorController {
                 }
             }
             for (BlockLayoutEngine.FloatingExprLayout fel : lastLayout.floatingExprs) {
-                if (fel.floatingExpr == selectedFloatingExpr) {
+                if (isFloatingExprSelected(fel.floatingExpr)) {
                     renderFloatingExpr(rc, fel);
                 }
             }
             for (BlockLayoutEngine.ThreadLayout tl : lastLayout.threads) {
-                if (tl.thread == selectedThread && !isDraggedThread(tl.thread)) {
+                if (isThreadSelected(tl.thread) && !isDraggedThread(tl.thread)) {
                     renderThread(rc, tl);
+                }
+            }
+            for (BlockLayoutEngine.CustomDefLayout cdl : lastLayout.customDefs) {
+                if (cdl.customDef == selectedCustomDef && !isDraggedCustomDef(cdl.customDef)) {
+                    renderCustomDef(rc, cdl);
                 }
             }
         }
@@ -661,17 +886,30 @@ public final class BlockEditorController {
         rc.popMatrix();
         rc.disableScissor();
 
+        if (dragKind == DragKind.MARQUEE_SELECT && dragActivated) {
+            int mx1 = (int) Math.round(Math.min(dragStartX, marqueeCurX));
+            int my1 = (int) Math.round(Math.min(dragStartY, marqueeCurY));
+            int mx2 = (int) Math.round(Math.max(dragStartX, marqueeCurX));
+            int my2 = (int) Math.round(Math.max(dragStartY, marqueeCurY));
+            int mw = Math.max(1, mx2 - mx1);
+            int mh = Math.max(1, my2 - my1);
+            rc.enableScissor(canvasX, canvasY, canvasW, canvasH);
+            rc.fillRect(mx1, my1, mw, mh, 0x2800A8E8);
+            rc.drawBorder(mx1, my1, mw, mh, 0xFF38BDF8, 1);
+            rc.disableScissor();
+        }
+
         renderFloatingDuplicateButtons(rc, canvasX, mouseX, mouseY);
         renderFloatingTopRightPill(rc, canvasX);
         renderFloatingZoomPill(rc, mouseX, mouseY);
     }
 
     private boolean isFloatingStackSelected(BlockLayoutEngine.FloatingStackLayout fl) {
-        if (fl == null || selectedBlock == null) {
+        if (fl == null || selectedBlocks.isEmpty()) {
             return false;
         }
         for (BlockLayoutEngine.BlockLayout bl : fl.blocks) {
-            if (bl.block == selectedBlock) {
+            if (isBlockSelected(bl.block)) {
                 return true;
             }
         }
@@ -679,7 +917,20 @@ public final class BlockEditorController {
     }
 
     private boolean isDraggedThread(EditorThread thread) {
-        return dragActivated && dragKind == DragKind.THREAD_HAT && draggedThread == thread;
+        if (!dragActivated) {
+            return false;
+        }
+        if (dragKind == DragKind.THREAD_HAT && draggedThread == thread) {
+            return true;
+        }
+        if (dragKind == DragKind.MULTI_GROUP) {
+            for (GroupThreadItem item : groupDragThreads) {
+                if (item.thread == thread) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void renderFloatingDuplicateButtons(IRenderContext rc, int canvasX, int mouseX, int mouseY) {
@@ -715,7 +966,7 @@ public final class BlockEditorController {
             return;
         }
         renderExprLayout(rc, fel.exprLayout, false, false);
-        if (selectedFloatingExpr == fel.floatingExpr) {
+        if (isFloatingExprSelected(fel.floatingExpr)) {
             Rect r = fel.exprLayout.bounds;
             BlockShapeRenderer.drawSlotOutline(rc, fel.exprLayout.shape,
                     r.x - 1, r.y - 1, r.w + 2, r.h + 2, 0xFF00D4FF, 2);
@@ -790,11 +1041,39 @@ public final class BlockEditorController {
     }
 
     private void renderThread(IRenderContext rc, BlockLayoutEngine.ThreadLayout tl) {
-        boolean threadSelected = (selectedThread == tl.thread && selectedBlock == null);
+        boolean threadSelected = isThreadSelected(tl.thread);
         renderThreadHeaderOnly(rc, tl, threadSelected);
         for (BlockLayoutEngine.BlockLayout bl : tl.blocks) {
             renderBlock(rc, bl, false);
         }
+    }
+
+    private void renderCustomDef(IRenderContext rc, BlockLayoutEngine.CustomDefLayout cdl) {
+        boolean selected = (cdl.customDef == selectedCustomDef);
+        renderCustomDefHeaderOnly(rc, cdl, selected);
+        for (BlockLayoutEngine.BlockLayout bl : cdl.blocks) {
+            renderBlock(rc, bl, false);
+        }
+    }
+
+    private void renderCustomDefHeaderOnly(IRenderContext rc, BlockLayoutEngine.CustomDefLayout cdl, boolean selected) {
+        Rect cap = cdl.hatCapBounds;
+        Rect hdr = cdl.hatHeaderBounds;
+        int hatFill = 0xFF7E3AF2;
+        BlockShapeRenderer.fillHatBlock(rc, cap.x, cap.y, hdr.w, cap.h, hdr.h, hatFill, true);
+        if (selected) {
+            rc.drawBorder(hdr.x, hdr.y, hdr.w, hdr.h, 0xFF00D4FF, 2);
+        }
+        for (BlockLayoutEngine.TextSegment seg : cdl.labels) {
+            rc.drawText(seg.text, seg.x, seg.y, seg.color, true);
+        }
+        for (ParamSlot slot : cdl.paramSlots) {
+            renderParamSlot(rc, slot, 0xFF5B21B6, false, false);
+        }
+    }
+
+    private boolean isDraggedCustomDef(EditorCustomDef def) {
+        return dragActivated && dragKind == DragKind.CUSTOM_DEF_HAT && draggedCustomDef == def;
     }
 
     private void renderThreadHeaderOnly(IRenderContext rc, BlockLayoutEngine.ThreadLayout tl, boolean selected) {
@@ -821,7 +1100,7 @@ public final class BlockEditorController {
 
     private void renderBlock(IRenderContext rc, BlockLayoutEngine.BlockLayout bl, boolean dimmed) {
         boolean hasIssue = !dimmed && lastValidationReport.hasBlockIssue(bl.block.getId());
-        boolean isSelected = (selectedBlock == bl.block);
+        boolean isSelected = isBlockSelected(bl.block);
         int rawColor = hasIssue ? 0xFF7F1D1D : bl.block.getCategoryColor();
         int baseColor = dimmed ? muteColor(rawColor) : rawColor;
         Rect hdr = bl.headerBounds;
@@ -925,6 +1204,110 @@ public final class BlockEditorController {
         String text = editingThis ? inlineEditor.getText() : slot.getTextValue();
         if (text == null) {
             text = "";
+        }
+        if (slot.getKind() == ParamSlot.ParamKind.KEY_CAPTURE) {
+            boolean capturing = isKeyCaptureActive() && matchesActiveKeyCapture(slot);
+            boolean hovered = !capturing && slot.getBounds().contains(
+                    viewport.screenToWorldX(lastRenderMouseX, getCanvasLeft()),
+                    viewport.screenToWorldY(lastRenderMouseY, 0));
+            String raw = slot.getTextValue();
+            String label = capturing
+                    ? (keyCaptureChordTokens.isEmpty() ? "请按键..." : UiKeyCodes.normalizeCombo(keyCaptureChordTokens))
+                    : ((raw == null || raw.isEmpty()) ? "未设置" : raw);
+            int bg = blockHasIssue ? 0xFF450A0A : (capturing ? 0xFF1E2A38 : (hovered ? 0xFF232933 : 0xFF181C22));
+            int border = blockHasIssue ? 0xFFF87171 : (capturing ? 0xFF38BDF8 : (hovered ? 0xFF475569 : 0xFF0D1014));
+            if (dimmed && !capturing && !blockHasIssue) {
+                bg = muteColor(bg);
+                border = muteColor(border);
+            }
+            rc.fillRect(r.x, r.y, r.w, r.h, bg);
+            rc.drawBorder(r.x, r.y, r.w, r.h, border, 1);
+            int tw = rc.measureTextWidth(label);
+            int tx = r.x + Math.max(4, (r.w - tw) / 2);
+            int tc = capturing ? 0xFF7DD3FC : (dimmed ? 0xFFCBD5E1 : 0xFFF8FAFC);
+            rc.drawText(label, tx, BlockShapeRenderer.centerTextY(r.y, r.h, rc), tc, false);
+            return;
+        }
+        if (slot.getKind() == ParamSlot.ParamKind.DROPDOWN) {
+            boolean expanded = isDropdownOpen() && matchesActiveDropdown(slot);
+            boolean hovered = !expanded && slot.getBounds().contains(
+                    viewport.screenToWorldX(lastRenderMouseX, getCanvasLeft()),
+                    viewport.screenToWorldY(lastRenderMouseY, 0));
+            InfoCatalog.Option cur = InfoCatalog.findOption(slot.getDropdownOptions(), slot.getTextValue());
+            String label = cur == null ? "..." : cur.label;
+            InfoCatalog.BadgeKind badge = cur == null ? InfoCatalog.BadgeKind.ENUM : cur.badge;
+            boolean hasBadge = badge != InfoCatalog.BadgeKind.ENUM;
+            boolean squareBlockSlot = slot.getParentExpr() == null;
+
+            int bg = blockHasIssue ? 0xFF450A0A : (expanded ? 0xFF1E2228 : (hovered ? 0xFF232933 : 0xFF181C22));
+            int border = blockHasIssue ? 0xFFF87171 : (expanded ? 0xFF38BDF8 : (hovered ? 0xFF475569 : 0xFF0D1014));
+            if (dimmed && !expanded && !blockHasIssue) {
+                bg = muteColor(bg);
+                border = muteColor(border);
+            }
+            if (squareBlockSlot) {
+                // Sharp rectangular recessed trigger for SQUARE statement blocks (BLOCK_DESIGN_SPEC.md §5.5)
+                if (!expanded) {
+                    rc.fillRect(r.x, r.y, r.w, r.h, bg);
+                    rc.drawBorder(r.x, r.y, r.w, r.h, border, 1);
+                } else if (!dropdownFlippedUp) {
+                    rc.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 1), bg);
+                    rc.fillRect(r.x, r.y, r.w, 1, border);
+                    rc.fillRect(r.x, r.y, 1, r.h, border);
+                    rc.fillRect(r.right() - 1, r.y, 1, r.h, border);
+                } else {
+                    rc.fillRect(r.x + 1, r.y, Math.max(0, r.w - 2), Math.max(0, r.h - 1), bg);
+                    rc.fillRect(r.x, r.bottom() - 1, r.w, 1, border);
+                    rc.fillRect(r.x, r.y, 1, r.h, border);
+                    rc.fillRect(r.right() - 1, r.y, 1, r.h, border);
+                }
+            } else {
+                // 1px chamfered recessed trigger contour for CAPSULE/DIAMOND exprs (BLOCK_DESIGN_SPEC.md §5.2)
+                if (!expanded) {
+                    rc.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), bg);
+                    rc.fillRect(r.x + 1, r.y, Math.max(0, r.w - 2), 1, border);
+                    rc.fillRect(r.x + 1, r.bottom() - 1, Math.max(0, r.w - 2), 1, border);
+                    rc.fillRect(r.x, r.y + 1, 1, Math.max(0, r.h - 2), border);
+                    rc.fillRect(r.right() - 1, r.y + 1, 1, Math.max(0, r.h - 2), border);
+                } else if (!dropdownFlippedUp) {
+                    rc.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 1), bg);
+                    rc.fillRect(r.x + 1, r.y, Math.max(0, r.w - 2), 1, border);
+                    rc.fillRect(r.x, r.y + 1, 1, Math.max(0, r.h - 1), border);
+                    rc.fillRect(r.right() - 1, r.y + 1, 1, Math.max(0, r.h - 1), border);
+                } else {
+                    rc.fillRect(r.x + 1, r.y, Math.max(0, r.w - 2), Math.max(0, r.h - 1), bg);
+                    rc.fillRect(r.x + 1, r.bottom() - 1, Math.max(0, r.w - 2), 1, border);
+                    rc.fillRect(r.x, r.y, 1, Math.max(0, r.h - 1), border);
+                    rc.fillRect(r.right() - 1, r.y, 1, Math.max(0, r.h - 1), border);
+                }
+            }
+
+            int cx = r.x + 3;
+            if (hasBadge) {
+                UiIcons.drawTypeBadge(rc, cx, r.y + (r.h - 9) / 2, badge, dimmed && !expanded);
+                cx += 13;
+            }
+            int tc = dimmed && !expanded ? 0xFFCBD5E1 : 0xFFF8FAFC;
+            rc.drawText(label, cx, BlockShapeRenderer.centerTextY(r.y, r.h, rc), tc, false);
+            int chevronColor = dimmed && !expanded ? 0xFF94A3B8 : (hovered || expanded ? 0xFFFFFFFF : 0xFFCBD5E1);
+            UiIcons.drawChevron(rc, r.right() - 9, r.y + (r.h - 3) / 2, expanded, chevronColor);
+            return;
+        }
+        if (slot.getKind() == ParamSlot.ParamKind.COMPACT_ACTION) {
+            String sym = text.isEmpty() ? "+" : text;
+            boolean hovered = !dimmed && slot.getBounds().contains(
+                    viewport.screenToWorldX(lastRenderMouseX, getCanvasLeft()),
+                    viewport.screenToWorldY(lastRenderMouseY, 0));
+            boolean pressed = (pressedSlot == slot);
+            int baseColor = slot.getParentExpr() != null
+                    ? BlockShapeRenderer.darken(slot.getParentExpr().getCategoryColor(), 0.22f)
+                    : (slot.getOwnerBlock() != null
+                        ? BlockShapeRenderer.darken(slot.getOwnerBlock().getCategoryColor(), 0.22f)
+                        : 0xFF253244);
+            int btnBg = blockHasIssue ? 0xFF7F1D1D : (dimmed ? 0xFF2B3442 : baseColor);
+            int textColor = dimmed ? 0xFFCBD5E1 : 0xFFFFFFFF;
+            BlockShapeRenderer.drawTactileButton(rc, r.x, r.y, r.w, r.h, sym, btnBg, textColor, pressed, hovered);
+            return;
         }
         if (slot.getKind() == ParamSlot.ParamKind.ENUM_CYCLE || slot.getKind() == ParamSlot.ParamKind.BOOL_TOGGLE) {
             String btnText = text.isEmpty() ? "..." : text;
@@ -1175,6 +1558,7 @@ public final class BlockEditorController {
                 continue;
             }
             boolean hovered = r.contains(mouseX, mouseY);
+            boolean locked = isPaletteEntryLocked(pb.entry);
 
             rc.pushMatrix();
             rc.translate(r.x, r.y);
@@ -1182,18 +1566,18 @@ public final class BlockEditorController {
                 rc.scale(pb.previewScale, pb.previewScale);
             }
             if (pb.previewThread != null) {
-                renderThreadHeaderOnly(rc, pb.previewThread, hovered);
+                renderThreadHeaderOnly(rc, pb.previewThread, hovered && !locked);
             } else if (pb.previewBlocks != null) {
                 for (BlockLayoutEngine.BlockLayout bl : pb.previewBlocks) {
-                    renderBlock(rc, bl, false);
+                    renderBlock(rc, bl, locked);
                 }
             } else if (pb.previewExpr != null) {
-                renderExprLayout(rc, pb.previewExpr, false, false);
+                renderExprLayout(rc, pb.previewExpr, false, locked);
             }
             rc.popMatrix();
 
             if (hovered) {
-                rc.drawBorder(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 0x88FFFFFF, 1);
+                rc.drawBorder(r.x - 1, r.y - 1, r.w + 2, r.h + 2, locked ? 0x5594A3B8 : 0x88FFFFFF, 1);
             }
         }
 
@@ -1243,6 +1627,25 @@ public final class BlockEditorController {
                     addVariableButtonRect.w,
                     addVariableButtonRect.h,
                     "+",
+                    bg,
+                    0xFFFFFFFF,
+                    pressed,
+                    hover
+            );
+        } else if (activeRailTab == RailTab.CUSTOM) {
+            int fy = screenHeight - DRAWER_ADD_FOOTER_HEIGHT;
+            rc.fillRect(RAIL_WIDTH, fy, DRAWER_WIDTH - 1, DRAWER_ADD_FOOTER_HEIGHT, 0xFF171A20);
+            rc.fillRect(RAIL_WIDTH, fy, DRAWER_WIDTH - 1, 1, 0xFF2B313C);
+            boolean hover = createCustomButtonRect.contains(mouseX, mouseY);
+            boolean pressed = "create_custom_btn".equals(pressedControlId);
+            int bg = hover ? 0xFF38BDF8 : 0xFF00A8E8;
+            BlockShapeRenderer.drawTactileButton(
+                    rc,
+                    createCustomButtonRect.x,
+                    createCustomButtonRect.y,
+                    createCustomButtonRect.w,
+                    createCustomButtonRect.h,
+                    "创建自定义指令",
                     bg,
                     0xFFFFFFFF,
                     pressed,
@@ -1401,7 +1804,8 @@ public final class BlockEditorController {
                 && (dragKind == DragKind.CANVAS_BLOCK
                 || dragKind == DragKind.CANVAS_EXPR
                 || dragKind == DragKind.SLOT_EXPR
-                || dragKind == DragKind.THREAD_HAT)
+                || dragKind == DragKind.THREAD_HAT
+                || dragKind == DragKind.MULTI_GROUP)
                 && mouseX < getCanvasLeft() + 72;
     }
 
@@ -1424,10 +1828,103 @@ public final class BlockEditorController {
     private void renderDragGhost(IRenderContext rc, int mouseX, int mouseY) {
         rc.nextLayer();
         boolean isCanvasDrag = dragKind == DragKind.THREAD_HAT
+                || dragKind == DragKind.CUSTOM_DEF_HAT
                 || dragKind == DragKind.CANVAS_BLOCK
                 || dragKind == DragKind.CANVAS_EXPR
-                || dragKind == DragKind.SLOT_EXPR;
+                || dragKind == DragKind.SLOT_EXPR
+                || dragKind == DragKind.MULTI_GROUP;
         boolean trashWarning = isCanvasDrag && mouseX < getCanvasLeft();
+        if (dragKind == DragKind.CUSTOM_DEF_HAT && draggedCustomDef != null) {
+            rc.pushMatrix();
+            rc.translate((float) (getCanvasLeft() + viewport.getPanX()), (float) viewport.getPanY());
+            rc.scale(viewport.getZoom(), viewport.getZoom());
+            BlockLayoutEngine.CustomDefLayout found = null;
+            if (lastLayout != null) {
+                for (BlockLayoutEngine.CustomDefLayout cdl : lastLayout.customDefs) {
+                    if (cdl.customDef == draggedCustomDef) {
+                        found = cdl;
+                        break;
+                    }
+                }
+            }
+            if (found != null) {
+                renderCustomDef(rc, found);
+                if (trashWarning) {
+                    rc.fillRect(found.hatCapBounds.x, found.hatCapBounds.y, found.hatCapBounds.w, found.hatCapBounds.h, 0x55EF4444);
+                    rc.fillRect(found.hatHeaderBounds.x, found.hatHeaderBounds.y, found.hatHeaderBounds.w, found.hatHeaderBounds.h, 0x55EF4444);
+                    rc.drawBorder(found.hatHeaderBounds.x, found.hatHeaderBounds.y, found.hatHeaderBounds.w, found.hatHeaderBounds.h, 0xFFF87171, 1);
+                    for (BlockLayoutEngine.BlockLayout bl : found.blocks) {
+                        renderBlockTrashTint(rc, bl);
+                    }
+                }
+            } else {
+                BlockLayoutEngine.CustomDefLayout cdl = layoutEngine.layoutCustomDefPreview(draggedCustomDef, rc);
+                renderCustomDefHeaderOnly(rc, cdl, true);
+            }
+            rc.popMatrix();
+            return;
+        }
+        if (dragKind == DragKind.MULTI_GROUP) {
+            if (trashWarning && lastLayout != null) {
+                rc.pushMatrix();
+                rc.translate((float) (getCanvasLeft() + viewport.getPanX()), (float) viewport.getPanY());
+                rc.scale(viewport.getZoom(), viewport.getZoom());
+                for (GroupThreadItem item : groupDragThreads) {
+                    for (BlockLayoutEngine.ThreadLayout tl : lastLayout.threads) {
+                        if (tl.thread == item.thread) {
+                            renderThread(rc, tl);
+                            rc.fillRect(tl.hatCapBounds.x, tl.hatCapBounds.y, tl.hatCapBounds.w, tl.hatCapBounds.h, 0x55EF4444);
+                            rc.fillRect(tl.hatHeaderBounds.x, tl.hatHeaderBounds.y, tl.hatHeaderBounds.w, tl.hatHeaderBounds.h, 0x55EF4444);
+                            rc.drawBorder(tl.hatHeaderBounds.x, tl.hatHeaderBounds.y, tl.hatHeaderBounds.w, tl.hatHeaderBounds.h, 0xFFF87171, 1);
+                            for (BlockLayoutEngine.BlockLayout bl : tl.blocks) {
+                                renderBlockTrashTint(rc, bl);
+                            }
+                            break;
+                        }
+                    }
+                }
+                for (GroupStackItem item : groupDragStacks) {
+                    for (BlockLayoutEngine.FloatingStackLayout fl : lastLayout.floatingStacks) {
+                        if (fl.stack == item.stack) {
+                            for (BlockLayoutEngine.BlockLayout bl : fl.blocks) {
+                                renderBlock(rc, bl, false);
+                                renderBlockTrashTint(rc, bl);
+                            }
+                            break;
+                        }
+                    }
+                }
+                for (GroupExprItem item : groupDragExprs) {
+                    for (BlockLayoutEngine.FloatingExprLayout fel : lastLayout.floatingExprs) {
+                        if (fel.floatingExpr == item.floatingExpr && fel.exprLayout != null) {
+                            renderExprLayout(rc, fel.exprLayout, false, false);
+                            BlockShapeRenderer.fillSlotShape(rc, fel.exprLayout.shape,
+                                    fel.exprLayout.bounds.x, fel.exprLayout.bounds.y,
+                                    fel.exprLayout.bounds.w, fel.exprLayout.bounds.h, 0x55EF4444, 0xFFF87171);
+                            break;
+                        }
+                    }
+                }
+                rc.popMatrix();
+            } else if (lastLayout != null) {
+                rc.pushMatrix();
+                rc.translate((float) (getCanvasLeft() + viewport.getPanX()), (float) viewport.getPanY());
+                rc.scale(viewport.getZoom(), viewport.getZoom());
+                for (GroupThreadItem item : groupDragThreads) {
+                    for (BlockLayoutEngine.ThreadLayout tl : lastLayout.threads) {
+                        if (tl.thread == item.thread) {
+                            renderThread(rc, tl);
+                            break;
+                        }
+                    }
+                }
+                rc.popMatrix();
+            }
+            return;
+        }
+        if (dragKind == DragKind.MARQUEE_SELECT) {
+            return;
+        }
         if (dragKind == DragKind.THREAD_HAT && draggedThread != null) {
             BlockLayoutEngine.ThreadLayout found = null;
             if (lastLayout != null) {
@@ -1537,7 +2034,51 @@ public final class BlockEditorController {
 
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         this.lastClickScreenX = mouseX;
+        if (isCustomDeleteConfirmOpen()) {
+            return handleCustomDeleteConfirmMouseClicked(mouseX, mouseY, button);
+        }
+        if (isCustomWizardOpen()) {
+            return handleCustomWizardMouseClicked(mouseX, mouseY, button);
+        }
+        if (exitConfirmDialogOpen) {
+            if (button == 0) {
+                if (exitDialogSaveRect.contains(mouseX, mouseY)) {
+                    exitConfirmDialogOpen = false;
+                    playSound(UiSoundEvent.BUTTON_CLICK);
+                    if (saveCurrentScript(true) && host != null) {
+                        host.closeEditor();
+                    }
+                } else if (exitDialogDiscardRect.contains(mouseX, mouseY)) {
+                    exitConfirmDialogOpen = false;
+                    playSound(UiSoundEvent.BUTTON_CLICK);
+                    if (host != null) {
+                        host.closeEditor();
+                    }
+                } else if (exitDialogCancelRect.contains(mouseX, mouseY)) {
+                    exitConfirmDialogOpen = false;
+                    playSound(UiSoundEvent.BUTTON_CLICK);
+                }
+            }
+            return true;
+        }
+        if (isDropdownOpen()) {
+            return handleDropdownMouseClicked(mouseX, mouseY, button);
+        }
+        if (isKeyCaptureActive()) {
+            ParamSlot activeCap = findActiveKeyCaptureSlot();
+            if (activeCap != null && worldToScreenRect(activeCap.getBounds()).contains(mouseX, mouseY)) {
+                return true;
+            }
+            cancelKeyCapture();
+            playSound(UiSoundEvent.BUTTON_CLICK);
+            if (activeCap != null) {
+                return true;
+            }
+        }
         if (inlineEditor.isActive()) {
+            if (isSuggestPopupOpen() && handleSuggestMouseClicked(mouseX, mouseY, button)) {
+                return true;
+            }
             Rect r = inlineEditor.getScreenBounds();
             if (r != null && r.contains(mouseX, mouseY)) {
                 if (button == 0) {
@@ -1557,6 +2098,7 @@ public final class BlockEditorController {
                 inlineEditor.cancel();
                 playSound(UiSoundEvent.ERROR_BEEP);
             }
+            clearSuggestPopup();
             clearLiveEditTarget();
             creatingVarActive = false;
             lastInlineClickTimeMs = 0L;
@@ -1632,7 +2174,7 @@ public final class BlockEditorController {
         int canvasX = getCanvasLeft();
         if (drawerOpen && mouseX < canvasX) {
             if (drawerCloseRect.contains(mouseX, mouseY)) {
-                drawerOpen = false;
+                setDrawerOpenPreservingCanvas(false);
                 playSound(UiSoundEvent.BUTTON_CLICK);
                 return true;
             }
@@ -1643,6 +2185,12 @@ public final class BlockEditorController {
                 pressedControlId = "add_var_plus";
                 playSound(UiSoundEvent.BUTTON_CLICK);
                 beginCreateVariableInline();
+                return true;
+            }
+            if (activeRailTab == RailTab.CUSTOM && createCustomButtonRect.contains(mouseX, mouseY) && button == 0) {
+                pressedControlId = "create_custom_btn";
+                playSound(UiSoundEvent.BUTTON_CLICK);
+                openCustomWizard();
                 return true;
             }
             if (mouseY >= DRAWER_HEADER_HEIGHT && mouseY < getPaletteListBottom()) {
@@ -1713,7 +2261,106 @@ public final class BlockEditorController {
         double worldX = viewport.screenToWorldX(mouseX, canvasX);
         double worldY = viewport.screenToWorldY(mouseY, 0);
 
+        if (button == 1 && mouseX >= canvasX) {
+            dragKind = DragKind.MARQUEE_SELECT;
+            dragActivated = false;
+            dragStartX = mouseX;
+            dragStartY = mouseY;
+            marqueeCurX = mouseX;
+            marqueeCurY = mouseY;
+            marqueeAdditive = ctrlHeld;
+            marqueeBaseThreads.clear();
+            marqueeBaseBlocks.clear();
+            marqueeBaseExprs.clear();
+            if (marqueeAdditive) {
+                marqueeBaseThreads.addAll(selectedThreads);
+                marqueeBaseBlocks.addAll(selectedBlocks);
+                marqueeBaseExprs.addAll(selectedFloatingExprs);
+            }
+            return true;
+        }
+
         if (button == 0 && lastLayout != null) {
+            if (ctrlHeld) {
+                // Ctrl+Click free toggle selection across canvas elements
+                for (int e = lastLayout.floatingExprs.size() - 1; e >= 0; e--) {
+                    BlockLayoutEngine.FloatingExprLayout fel = lastLayout.floatingExprs.get(e);
+                    if (fel.exprLayout != null && fel.exprLayout.bounds.contains(worldX, worldY)) {
+                        toggleFloatingExprSelection(fel.floatingExpr);
+                        playSound(UiSoundEvent.BUTTON_CLICK);
+                        return true;
+                    }
+                }
+                for (int f = lastLayout.floatingStacks.size() - 1; f >= 0; f--) {
+                    BlockLayoutEngine.FloatingStackLayout fl = lastLayout.floatingStacks.get(f);
+                    for (int b = fl.blocks.size() - 1; b >= 0; b--) {
+                        BlockLayoutEngine.BlockLayout bl = fl.blocks.get(b);
+                        if (hitBlockLayout(bl, worldX, worldY)) {
+                            toggleBlockSelection(bl.block);
+                            playSound(UiSoundEvent.BUTTON_CLICK);
+                            return true;
+                        }
+                    }
+                }
+                for (int t = lastLayout.threads.size() - 1; t >= 0; t--) {
+                    BlockLayoutEngine.ThreadLayout tl = lastLayout.threads.get(t);
+                    for (int b = tl.blocks.size() - 1; b >= 0; b--) {
+                        BlockLayoutEngine.BlockLayout bl = tl.blocks.get(b);
+                        if (hitBlockLayout(bl, worldX, worldY)) {
+                            toggleBlockSelection(bl.block);
+                            playSound(UiSoundEvent.BUTTON_CLICK);
+                            return true;
+                        }
+                    }
+                    if (tl.hatCapBounds.contains(worldX, worldY) || tl.hatHeaderBounds.contains(worldX, worldY)) {
+                        toggleThreadSelection(tl.thread);
+                        playSound(UiSoundEvent.BUTTON_CLICK);
+                        return true;
+                    }
+                }
+                dragKind = DragKind.PAN_CANVAS;
+                dragActivated = true;
+                dragStartX = mouseX;
+                dragStartY = mouseY;
+                return true;
+            }
+
+            if (hasMultiSelection()) {
+                for (int e = lastLayout.floatingExprs.size() - 1; e >= 0; e--) {
+                    BlockLayoutEngine.FloatingExprLayout fel = lastLayout.floatingExprs.get(e);
+                    if (fel.exprLayout != null && fel.exprLayout.bounds.contains(worldX, worldY)
+                            && isFloatingExprSelected(fel.floatingExpr)) {
+                        beginMultiGroupDrag(mouseX, mouseY, null, null, null, fel.floatingExpr);
+                        return true;
+                    }
+                }
+                for (int f = lastLayout.floatingStacks.size() - 1; f >= 0; f--) {
+                    BlockLayoutEngine.FloatingStackLayout fl = lastLayout.floatingStacks.get(f);
+                    for (int b = fl.blocks.size() - 1; b >= 0; b--) {
+                        BlockLayoutEngine.BlockLayout bl = fl.blocks.get(b);
+                        if (hitBlockLayout(bl, worldX, worldY) && isBlockSelected(bl.block)) {
+                            beginMultiGroupDrag(mouseX, mouseY, null, bl.block, bl, null);
+                            return true;
+                        }
+                    }
+                }
+                for (int t = lastLayout.threads.size() - 1; t >= 0; t--) {
+                    BlockLayoutEngine.ThreadLayout tl = lastLayout.threads.get(t);
+                    for (int b = tl.blocks.size() - 1; b >= 0; b--) {
+                        BlockLayoutEngine.BlockLayout bl = tl.blocks.get(b);
+                        if (hitBlockLayout(bl, worldX, worldY) && isBlockSelected(bl.block)) {
+                            beginMultiGroupDrag(mouseX, mouseY, tl.thread, bl.block, bl, null);
+                            return true;
+                        }
+                    }
+                    if ((tl.hatCapBounds.contains(worldX, worldY) || tl.hatHeaderBounds.contains(worldX, worldY))
+                            && isThreadSelected(tl.thread)) {
+                        beginMultiGroupDrag(mouseX, mouseY, tl.thread, null, null, null);
+                        return true;
+                    }
+                }
+            }
+
             for (IssueBadge badge : issueBadges) {
                 if (badge.worldBounds.contains(worldX, worldY)) {
                     playSound(UiSoundEvent.BUTTON_CLICK);
@@ -1745,7 +2392,8 @@ public final class BlockEditorController {
                     return true;
                 }
                 if (bestSlot.getKind() == ParamSlot.ParamKind.ENUM_CYCLE
-                        || bestSlot.getKind() == ParamSlot.ParamKind.BOOL_TOGGLE) {
+                        || bestSlot.getKind() == ParamSlot.ParamKind.BOOL_TOGGLE
+                        || bestSlot.getKind() == ParamSlot.ParamKind.COMPACT_ACTION) {
                     pressedSlot = bestSlot;
                 }
                 handleParamSlotClick(bestSlot);
@@ -1772,6 +2420,31 @@ public final class BlockEditorController {
                         beginCanvasBlockDrag(bl, worldX, worldY, mouseX, mouseY);
                         return true;
                     }
+                }
+            }
+
+            // Custom definition hats & their body blocks hit-test
+            for (int c = lastLayout.customDefs.size() - 1; c >= 0; c--) {
+                BlockLayoutEngine.CustomDefLayout cdl = lastLayout.customDefs.get(c);
+                for (int b = cdl.blocks.size() - 1; b >= 0; b--) {
+                    BlockLayoutEngine.BlockLayout bl = cdl.blocks.get(b);
+                    if (hitBlockLayout(bl, worldX, worldY)) {
+                        selectBlock(null, bl);
+                        beginCanvasBlockDrag(bl, worldX, worldY, mouseX, mouseY);
+                        return true;
+                    }
+                }
+                if (cdl.hatCapBounds.contains(worldX, worldY) || cdl.hatHeaderBounds.contains(worldX, worldY)) {
+                    clearSelection();
+                    selectedCustomDef = cdl.customDef;
+                    dragKind = DragKind.CUSTOM_DEF_HAT;
+                    dragActivated = false;
+                    dragStartX = mouseX;
+                    dragStartY = mouseY;
+                    draggedCustomDef = cdl.customDef;
+                    customDefOriginX = cdl.customDef.getX();
+                    customDefOriginY = cdl.customDef.getY();
+                    return true;
                 }
             }
 
@@ -1845,6 +2518,7 @@ public final class BlockEditorController {
     }
 
     private void handleRailButtonClick(RailButton rb) {
+        closeDropdown();
         playSound(UiSoundEvent.BUTTON_CLICK);
         if ("settings".equals(rb.id)) {
             if (host != null) {
@@ -1870,10 +2544,10 @@ public final class BlockEditorController {
         }
         creatingVarActive = false;
         if (this.activeRailTab == tab) {
-            this.drawerOpen = !this.drawerOpen;
+            setDrawerOpenPreservingCanvas(!this.drawerOpen);
         } else {
             this.activeRailTab = tab;
-            this.drawerOpen = true;
+            setDrawerOpenPreservingCanvas(true);
             if (tab.paletteCategory != null) {
                 palette.setSelectedCategory(tab.paletteCategory);
             }
@@ -1978,13 +2652,25 @@ public final class BlockEditorController {
         } else if ("redo".equals(id)) {
             performRedo();
         } else if ("exit".equals(id)) {
-            if (host != null) {
-                host.closeEditor();
-            }
+            requestExitEditor();
         }
     }
 
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (isCustomDeleteConfirmOpen() || isCustomWizardOpen() || exitConfirmDialogOpen) {
+            return true;
+        }
+        if (suggestDraggingThumb && isSuggestPopupOpen()) {
+            updateSuggestScrollFromThumbDrag(mouseY);
+            return true;
+        }
+        if (activeDropdownDraggingThumb && isDropdownOpen()) {
+            updateDropdownScrollFromThumbDrag(mouseY);
+            return true;
+        }
+        if (isDropdownOpen()) {
+            return true;
+        }
         if (dragKind == DragKind.NONE) {
             return false;
         }
@@ -1992,11 +2678,43 @@ public final class BlockEditorController {
             viewport.panByScreenDelta(deltaX, deltaY);
             return true;
         }
+        if (dragKind == DragKind.MARQUEE_SELECT) {
+            if (!dragActivated) {
+                if (Math.hypot(mouseX - dragStartX, mouseY - dragStartY) < 3.0) {
+                    return true;
+                }
+                dragActivated = true;
+            }
+            marqueeCurX = mouseX;
+            marqueeCurY = mouseY;
+            updateMarqueeSelection();
+            return true;
+        }
         if (!dragActivated) {
             if (Math.hypot(mouseX - dragStartX, mouseY - dragStartY) < 3.0) {
                 return true;
             }
             activatePendingDrag();
+        }
+        if (dragKind == DragKind.MULTI_GROUP) {
+            double dxWorld = (mouseX - dragStartX) / viewport.getZoom();
+            double dyWorld = (mouseY - dragStartY) / viewport.getZoom();
+            for (GroupThreadItem item : groupDragThreads) {
+                item.thread.setX(item.originX + dxWorld);
+                item.thread.setY(item.originY + dyWorld);
+            }
+            for (GroupStackItem item : groupDragStacks) {
+                item.stack.setX(item.originX + dxWorld);
+                item.stack.setY(item.originY + dyWorld);
+            }
+            for (GroupExprItem item : groupDragExprs) {
+                item.floatingExpr.setX(item.originX + dxWorld);
+                item.floatingExpr.setY(item.originY + dyWorld);
+            }
+            if (isSingleStackGroupDrag()) {
+                updateActiveSnapTargetForSoloGroup(mouseX, mouseY);
+            }
+            return true;
         }
         if (dragKind == DragKind.THREAD_HAT && draggedThread != null) {
             double dxWorld = (mouseX - dragStartX) / viewport.getZoom();
@@ -2006,14 +2724,20 @@ public final class BlockEditorController {
             updateEmptyHatAttachTarget(mouseX, mouseY);
             return true;
         }
+        if (dragKind == DragKind.CUSTOM_DEF_HAT && draggedCustomDef != null) {
+            double dxWorld = (mouseX - dragStartX) / viewport.getZoom();
+            double dyWorld = (mouseY - dragStartY) / viewport.getZoom();
+            draggedCustomDef.setX(customDefOriginX + dxWorld);
+            draggedCustomDef.setY(customDefOriginY + dyWorld);
+            return true;
+        }
         if (dragActivated
                 && (dragKind == DragKind.PALETTE_THREAD || dragKind == DragKind.PALETTE_BLOCK || dragKind == DragKind.PALETTE_EXPR)
                 && drawerOpen
                 && !drawerAutoCollapsedByDrag
                 && mouseX >= getCanvasLeft()) {
-            drawerOpen = false;
+            setDrawerOpenPreservingCanvas(false);
             drawerAutoCollapsedByDrag = true;
-            viewport.panByScreenDelta(DRAWER_WIDTH, 0);
         }
         if (dragKind == DragKind.PALETTE_THREAD) {
             updateEmptyHatAttachTarget(mouseX, mouseY);
@@ -2024,13 +2748,35 @@ public final class BlockEditorController {
     }
 
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (isCustomDeleteConfirmOpen()) {
+            return true;
+        }
         pressedControlId = null;
         pressedSlot = null;
+        if (suggestDraggingThumb) {
+            suggestDraggingThumb = false;
+            return true;
+        }
+        if (activeDropdownDraggingThumb) {
+            activeDropdownDraggingThumb = false;
+            return true;
+        }
         if (dragKind == DragKind.NONE) {
             return false;
         }
         if (dragActivated) {
             finishActiveDrag(mouseX, mouseY);
+        } else if (dragKind == DragKind.MULTI_GROUP) {
+            // Clicked an already-selected item without dragging -> collapse to single selection
+            if (pendingCollapseBlock != null && pendingCollapseBlockLayout != null) {
+                selectBlock(pendingCollapseThread, pendingCollapseBlockLayout);
+            } else if (pendingCollapseExpr != null) {
+                selectFloatingExpr(pendingCollapseExpr);
+            } else if (pendingCollapseThread != null) {
+                selectThread(pendingCollapseThread);
+            }
+        } else if (dragKind == DragKind.MARQUEE_SELECT && !ctrlHeld) {
+            clearSelection();
         } else if (dragKind == DragKind.SLOT_EXPR && pendingExprSlot != null) {
             handleParamSlotClick(pendingExprSlot);
         } else if (dragKind == DragKind.CANVAS_EXPR && draggedFloatingExpr != null && draggedExpr != null) {
@@ -2041,6 +2787,25 @@ public final class BlockEditorController {
     }
 
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
+        if (isCustomDeleteConfirmOpen() || exitConfirmDialogOpen) {
+            return true;
+        }
+        if (isSuggestPopupOpen()) {
+            int maxScroll = Math.max(0, activeSuggestions.size() - DROPDOWN_MAX_VISIBLE_ROWS);
+            if (maxScroll > 0 && suggestMenuRect.contains(mouseX, mouseY)) {
+                int step = scrollY > 0 ? -1 : 1;
+                activeSuggestScroll = Math.max(0, Math.min(maxScroll, activeSuggestScroll + step));
+                return true;
+            }
+        }
+        if (isDropdownOpen()) {
+            int maxScroll = Math.max(0, activeDropdownOptions.size() - DROPDOWN_MAX_VISIBLE_ROWS);
+            if (maxScroll > 0 && dropdownMenuRect.contains(mouseX, mouseY)) {
+                int step = scrollY > 0 ? -1 : 1;
+                activeDropdownScroll = Math.max(0, Math.min(maxScroll, activeDropdownScroll + step));
+            }
+            return true;
+        }
         int canvasX = getCanvasLeft();
         if (drawerOpen && mouseX >= RAIL_WIDTH && mouseX < canvasX) {
             if (activeRailTab == RailTab.MENU) {
@@ -2062,17 +2827,70 @@ public final class BlockEditorController {
     }
 
     public boolean keyPressed(int keyCode, int modifiers) {
+        if (isCustomDeleteConfirmOpen()) {
+            return handleCustomDeleteConfirmKeyPressed(keyCode);
+        }
+        if (isCustomWizardOpen()) {
+            return handleCustomWizardKeyPressed(keyCode);
+        }
+        if (exitConfirmDialogOpen) {
+            if (keyCode == UiKeyCodes.KEY_ESCAPE) {
+                exitConfirmDialogOpen = false;
+                playSound(UiSoundEvent.BUTTON_CLICK);
+            }
+            return true;
+        }
+        if (isDropdownOpen()) {
+            return handleDropdownKeyPressed(keyCode);
+        }
+        if (isKeyCaptureActive()) {
+            String token = UiKeyCodes.keyCodeToToken(keyCode);
+            keyCaptureHeldTokens.add(token);
+            keyCaptureChordTokens.add(token);
+            return true;
+        }
         altHeld = (modifiers & UiKeyCodes.MOD_ALT) != 0
                 || keyCode == UiKeyCodes.KEY_LEFT_ALT
                 || keyCode == UiKeyCodes.KEY_RIGHT_ALT;
+        if (keyCode == UiKeyCodes.KEY_LEFT_CONTROL || keyCode == UiKeyCodes.KEY_RIGHT_CONTROL) {
+            ctrlHeld = true;
+        }
         if (inlineEditor.isActive()) {
+            if (isSuggestPopupOpen()) {
+                int total = activeSuggestions.size();
+                if (keyCode == UiKeyCodes.KEY_UP) {
+                    activeSuggestHighlight = activeSuggestHighlight <= 0 ? (total - 1) : (activeSuggestHighlight - 1);
+                    suggestUserNavigated = true;
+                    ensureSuggestHighlightVisible();
+                    return true;
+                }
+                if (keyCode == UiKeyCodes.KEY_DOWN) {
+                    activeSuggestHighlight = (activeSuggestHighlight + 1) % total;
+                    suggestUserNavigated = true;
+                    ensureSuggestHighlightVisible();
+                    return true;
+                }
+                if (keyCode == UiKeyCodes.KEY_TAB) {
+                    commitSuggestionAt(activeSuggestHighlight);
+                    return true;
+                }
+                if (keyCode == UiKeyCodes.KEY_ENTER || keyCode == UiKeyCodes.KEY_KP_ENTER) {
+                    if (suggestUserNavigated || containsNonAscii(inlineEditor.getText())) {
+                        commitSuggestionAt(activeSuggestHighlight);
+                        return true;
+                    }
+                }
+            }
             boolean handled = inlineEditor.handleKeyPressed(keyCode);
             if (inlineEditor.isActive() && keyCode == UiKeyCodes.KEY_ENTER && inlineEditor.isInvalidInput()) {
                 playSound(UiSoundEvent.ERROR_BEEP);
             }
             if (!inlineEditor.isActive()) {
+                clearSuggestPopup();
                 creatingVarActive = false;
                 clearLiveEditTarget();
+            } else {
+                refreshSuggestions();
             }
             return handled;
         }
@@ -2108,26 +2926,61 @@ public final class BlockEditorController {
                 closeQuickFix();
                 return true;
             }
-            if (host != null) {
-                host.closeEditor();
-            }
+            requestExitEditor();
             return true;
         }
         return false;
     }
 
     public boolean keyReleased(int keyCode, int modifiers) {
+        if (isKeyCaptureActive()) {
+            String token = UiKeyCodes.keyCodeToToken(keyCode);
+            keyCaptureHeldTokens.remove(token);
+            if (!keyCaptureChordTokens.isEmpty()) {
+                String combo = UiKeyCodes.normalizeCombo(keyCaptureChordTokens);
+                ParamSlot slot = findActiveKeyCaptureSlot();
+                if (slot != null && !combo.isEmpty()) {
+                    String prev = slot.getTextValue();
+                    if (!combo.equals(prev)) {
+                        undoRedo.pushSnapshot(document);
+                        slot.setTextValue(combo);
+                        revalidateDocument();
+                    }
+                    playSound(UiSoundEvent.BUTTON_CLICK);
+                }
+                cancelKeyCapture();
+            }
+            return true;
+        }
         if (keyCode == UiKeyCodes.KEY_LEFT_ALT || keyCode == UiKeyCodes.KEY_RIGHT_ALT) {
             altHeld = false;
             return true;
         }
+        if (keyCode == UiKeyCodes.KEY_LEFT_CONTROL || keyCode == UiKeyCodes.KEY_RIGHT_CONTROL) {
+            ctrlHeld = false;
+            return true;
+        }
         altHeld = (modifiers & UiKeyCodes.MOD_ALT) != 0;
+        ctrlHeld = (modifiers & UiKeyCodes.MOD_CONTROL) != 0;
         return false;
     }
 
     public boolean charTyped(char ch) {
+        if (isCustomDeleteConfirmOpen()) {
+            return true;
+        }
+        if (isCustomWizardOpen()) {
+            return handleCustomWizardCharTyped(ch);
+        }
+        if (exitConfirmDialogOpen) {
+            return true;
+        }
         if (inlineEditor.isActive()) {
-            return inlineEditor.handleCharTyped(ch);
+            boolean handled = inlineEditor.handleCharTyped(ch);
+            if (handled) {
+                refreshSuggestions();
+            }
+            return handled;
         }
         return false;
     }
@@ -2195,6 +3048,18 @@ public final class BlockEditorController {
             }
         }
         docCustoms.add(def);
+
+        // Also place/update its purple definition hat on the canvas for direct editing
+        EditorCustomDef existingEd = document.findCustomDef(customName);
+        if (existingEd != null) {
+            existingEd.getBody().clear();
+            existingEd.getBody().addAll(EditorBlock.fromBlockNodeList(packagedBody));
+        } else {
+            double px = selectedThread != null ? selectedThread.getX() + 260.0 : 280.0;
+            double py = selectedThread != null ? selectedThread.getY() : 160.0;
+            EditorCustomDef newEd = EditorCustomDef.fromCustomBlockDef(def, px, py);
+            document.getCustomDefs().add(newEd);
+        }
 
         if (host != null) {
             try {
@@ -2303,6 +3168,10 @@ public final class BlockEditorController {
         replaceInExpr(block.getYawExpr(), invalidValue, replacement);
         replaceInExpr(block.getPitchExpr(), invalidValue, replacement);
         replaceInExpr(block.getDurationTicksExpr(), invalidValue, replacement);
+        replaceInExpr(block.getTargetPosExpr(), invalidValue, replacement);
+        replaceInExpr(block.getToSlotExpr(), invalidValue, replacement);
+        replaceInExpr(block.getRangeExpr(), invalidValue, replacement);
+        replaceInExpr(block.getVolumeExpr(), invalidValue, replacement);
         for (EditorExpr arg : block.getArgs()) {
             replaceInExpr(arg, invalidValue, replacement);
         }
@@ -2323,6 +3192,9 @@ public final class BlockEditorController {
         replaceInExpr(expr.getIndexExpr(), invalidValue, replacement);
         replaceInExpr(expr.getItemIdExpr(), invalidValue, replacement);
         replaceInExpr(expr.getMaxDistanceExpr(), invalidValue, replacement);
+        for (EditorExpr p : expr.getParts()) {
+            replaceInExpr(p, invalidValue, replacement);
+        }
     }
 
     public void revalidateDocument() {
@@ -2333,24 +3205,65 @@ public final class BlockEditorController {
         lastValidationReport = host.validateScript(document.toScriptIr());
     }
 
-    public void refreshCustomPalette() {
-        Set<String> names = new LinkedHashSet<String>();
-        if (document != null) {
-            for (CustomBlockDef def : document.getCustomBlocks()) {
-                names.add(def.getName());
-            }
-        }
+    private Map<String, CustomBlockDef> buildCustomDefLookup() {
+        Map<String, CustomBlockDef> map = new java.util.LinkedHashMap<String, CustomBlockDef>();
         if (host != null) {
             for (String libName : host.listCustomBlocks()) {
-                names.add(libName);
+                try {
+                    CustomBlockDef libDef = host.loadCustomBlock(libName);
+                    if (libDef != null) {
+                        map.put(libDef.getName(), libDef);
+                    }
+                } catch (Exception ignored) {
+                }
             }
         }
-        palette.setCustomBlockNames(new ArrayList<String>(names));
+        if (document != null) {
+            for (CustomBlockDef def : document.getCustomBlocks()) {
+                map.put(def.getName(), def);
+            }
+            for (EditorCustomDef ed : document.getCustomDefs()) {
+                map.put(ed.getName(), ed.toCustomBlockDef());
+            }
+        }
+        return map;
+    }
+
+    public void refreshCustomPalette() {
+        Map<String, CustomBlockDef> map = new java.util.LinkedHashMap<String, CustomBlockDef>();
+        if (document != null) {
+            for (CustomBlockDef def : document.getCustomBlocks()) {
+                map.put(def.getName(), def);
+            }
+            for (EditorCustomDef ed : document.getCustomDefs()) {
+                map.put(ed.getName(), ed.toCustomBlockDef());
+            }
+        }
+        palette.setCustomBlocks(new ArrayList<CustomBlockDef>(map.values()));
     }
 
     private void handleParamSlotClick(final ParamSlot slot) {
+        if (slot.getKind() == ParamSlot.ParamKind.KEY_CAPTURE) {
+            if (isKeyCaptureActive() && matchesActiveKeyCapture(slot)) {
+                cancelKeyCapture();
+            } else {
+                beginKeyCapture(slot);
+            }
+            playSound(UiSoundEvent.BUTTON_CLICK);
+            return;
+        }
+        if (slot.getKind() == ParamSlot.ParamKind.DROPDOWN) {
+            if (isDropdownOpen() && matchesActiveDropdown(slot)) {
+                closeDropdown();
+            } else {
+                openDropdown(slot);
+            }
+            playSound(UiSoundEvent.BUTTON_CLICK);
+            return;
+        }
         if (slot.getKind() == ParamSlot.ParamKind.ENUM_CYCLE
-                || slot.getKind() == ParamSlot.ParamKind.BOOL_TOGGLE) {
+                || slot.getKind() == ParamSlot.ParamKind.BOOL_TOGGLE
+                || slot.getKind() == ParamSlot.ParamKind.COMPACT_ACTION) {
             undoRedo.pushSnapshot(document);
             slot.triggerCycleOrToggle();
             playSound(UiSoundEvent.BUTTON_CLICK);
@@ -2389,6 +3302,7 @@ public final class BlockEditorController {
 
         if (slot.getKind() == ParamSlot.ParamKind.EXPR_SLOT) {
             final EditorExpr expr = slot.getExprValue();
+            final GameIdCategory suggestCat = slot.getGameIdCategory();
             if (expr == null) {
                 playSound(UiSoundEvent.BUTTON_CLICK);
                 Rect screenRect = worldToScreenRect(slot.getBounds());
@@ -2397,6 +3311,33 @@ public final class BlockEditorController {
                     undoRedo.pushSnapshot(document);
                     slot.setExprValue(EditorExpr.bool(true));
                     revalidateDocument();
+                } else if (suggestCat != GameIdCategory.NONE) {
+                    setLiveEditSlot(slot);
+                    inlineEditShape = ParamSlot.SlotShape.CAPSULE;
+                    beginInlineAtClick(screenRect, "", false, new InlineTextEditor.CommitCallback() {
+                        @Override
+                        public void onCommit(String newValue) {
+                            clearSuggestPopup();
+                            clearLiveEditTarget();
+                            undoRedo.pushSnapshot(document);
+                            slot.setExprValue(EditorExpr.string(newValue == null ? "" : newValue));
+                            revalidateDocument();
+                        }
+                    });
+                    activeSuggestCategory = suggestCat;
+                    refreshSuggestions();
+                } else if (slot.getParentExpr() != null && slot.getParentExpr().getOp() == ExprOp.CONCAT) {
+                    setLiveEditSlot(slot);
+                    inlineEditShape = ParamSlot.SlotShape.CAPSULE;
+                    beginInlineAtClick(screenRect, "", false, new InlineTextEditor.CommitCallback() {
+                        @Override
+                        public void onCommit(String newValue) {
+                            clearLiveEditTarget();
+                            undoRedo.pushSnapshot(document);
+                            slot.setExprValue(EditorExpr.string(newValue == null ? "" : newValue));
+                            revalidateDocument();
+                        }
+                    });
                 } else {
                     setLiveEditSlot(slot);
                     inlineEditShape = ParamSlot.SlotShape.CAPSULE;
@@ -2456,12 +3397,17 @@ public final class BlockEditorController {
                 beginInlineAtClick(screenRect, expr.getStringValue(), false, new InlineTextEditor.CommitCallback() {
                     @Override
                     public void onCommit(String newValue) {
+                        clearSuggestPopup();
                         clearLiveEditTarget();
                         undoRedo.pushSnapshot(document);
                         expr.setStringValue(newValue == null ? "" : newValue);
                         revalidateDocument();
                     }
                 });
+                if (suggestCat != GameIdCategory.NONE) {
+                    activeSuggestCategory = suggestCat;
+                    refreshSuggestions();
+                }
                 return;
             }
             if (expr.getOp() == ExprOp.GET_VAR) {
@@ -2553,7 +3499,18 @@ public final class BlockEditorController {
         }
     }
 
+    private boolean isPaletteEntryLocked(ToolboxPalette.PaletteEntry entry) {
+        return entry != null && entry.isRequiresBaritone() && (host == null || !host.isBaritoneAvailable());
+    }
+
     private void beginPaletteDrag(PaletteButton pb, double mouseX, double mouseY) {
+        closeDropdown();
+        if (isPaletteEntryLocked(pb.entry)) {
+            this.dragKind = DragKind.NONE;
+            playSound(UiSoundEvent.ERROR_BEEP);
+            setStatus("需安装 Baritone 模组", 0xFFFACC15);
+            return;
+        }
         ToolboxPalette.PaletteEntry entry = pb.entry;
         this.dragStartX = mouseX;
         this.dragStartY = mouseY;
@@ -2614,6 +3571,9 @@ public final class BlockEditorController {
                 varName = "i";
             }
             this.draggedExpr = varName.isEmpty() ? null : EditorExpr.getVar(varName);
+            if (this.draggedExpr != null && slot.getKind() == ParamSlot.ParamKind.LOCAL_VAR_SOURCE) {
+                this.draggedExpr.setLocalLoopVar(true);
+            }
         } else {
             this.draggedExpr = slot.getExprValue();
         }
@@ -2653,6 +3613,11 @@ public final class BlockEditorController {
         playSound(UiSoundEvent.PICKUP_BLOCK);
         if (dragKind == DragKind.THREAD_HAT) {
             undoRedo.pushSnapshot(document);
+        } else if (dragKind == DragKind.CUSTOM_DEF_HAT) {
+            undoRedo.pushSnapshot(document);
+        } else if (dragKind == DragKind.MULTI_GROUP) {
+            activateMultiGroupDrag();
+            return;
         } else if (dragKind == DragKind.CANVAS_BLOCK && blockOriginList != null
                 && blockOriginIndex >= 0 && blockOriginIndex < blockOriginList.size()) {
             undoRedo.pushSnapshot(document);
@@ -2948,6 +3913,45 @@ public final class BlockEditorController {
         double dropAnchorY = worldY - dragGrabOffsetY;
 
         switch (dragKind) {
+            case MARQUEE_SELECT:
+                break;
+            case MULTI_GROUP:
+                if (overTrash) {
+                    for (GroupThreadItem item : groupDragThreads) {
+                        document.getThreads().remove(item.thread);
+                    }
+                    for (GroupStackItem item : groupDragStacks) {
+                        document.getFloatingStacks().remove(item.stack);
+                    }
+                    for (GroupExprItem item : groupDragExprs) {
+                        document.getFloatingExprs().remove(item.floatingExpr);
+                    }
+                    clearSelection();
+                    pruneEmptyFloatingStacks();
+                    playSound(UiSoundEvent.DELETE_BLOCK);
+                    setStatus("已删除所选内容", 0xFFFACC15);
+                } else if (isSingleStackGroupDrag()
+                        && activeSnapTarget != null
+                        && activeSnapTarget.getKind() == SnapTarget.Kind.STATEMENT_INSERT) {
+                    FloatingStack solo = groupDragStacks.get(0).stack;
+                    List<EditorBlock> list = activeSnapTarget.getTargetList();
+                    int idx = Math.max(0, Math.min(list.size(), activeSnapTarget.getInsertIndex()));
+                    list.addAll(idx, solo.getBlocks());
+                    document.getFloatingStacks().remove(solo);
+                    pruneEmptyFloatingStacks();
+                    playSound(UiSoundEvent.SNAP_BLOCK);
+                    setStatus("已连接", 0xFF4ADE80);
+                } else {
+                    playSound(UiSoundEvent.SNAP_BLOCK);
+                }
+                break;
+            case CUSTOM_DEF_HAT:
+                if (overTrash && draggedCustomDef != null) {
+                    requestDeleteCustomDef(draggedCustomDef, true, true);
+                } else {
+                    playSound(UiSoundEvent.SNAP_BLOCK);
+                }
+                break;
             case THREAD_HAT:
                 if (overTrash && draggedThread != null) {
                     document.getThreads().remove(draggedThread);
@@ -3174,6 +4178,10 @@ public final class BlockEditorController {
     }
 
     private void duplicateSelectedSingle() {
+        if (hasMultiSelection()) {
+            duplicateMultiSelection();
+            return;
+        }
         if (selectedBlock != null && selectedParentList != null
                 && selectedIndexInParent >= 0 && selectedIndexInParent < selectedParentList.size()) {
             undoRedo.pushSnapshot(document);
@@ -3233,6 +4241,9 @@ public final class BlockEditorController {
     }
 
     private boolean deleteCurrentSelection() {
+        if (hasMultiSelection()) {
+            return deleteMultiSelection();
+        }
         if (selectedBlock != null && selectedParentList != null
                 && selectedIndexInParent >= 0 && selectedIndexInParent < selectedParentList.size()) {
             undoRedo.pushSnapshot(document);
@@ -3251,6 +4262,10 @@ public final class BlockEditorController {
             playSound(UiSoundEvent.DELETE_BLOCK);
             revalidateDocument();
             setStatus("已删除表达式", 0xFFFACC15);
+            return true;
+        }
+        if (selectedCustomDef != null) {
+            requestDeleteCustomDef(selectedCustomDef, false, false);
             return true;
         }
         if (selectedThread != null) {
@@ -3290,13 +4305,13 @@ public final class BlockEditorController {
 
     private void clearDragState() {
         if (drawerAutoCollapsedByDrag) {
-            drawerOpen = true;
-            viewport.panByScreenDelta(-DRAWER_WIDTH, 0);
+            setDrawerOpenPreservingCanvas(true);
             drawerAutoCollapsedByDrag = false;
         }
         dragKind = DragKind.NONE;
         dragActivated = false;
         draggedThread = null;
+        draggedCustomDef = null;
         draggedBlock = null;
         draggedBlockChain.clear();
         blockOriginList = null;
@@ -3311,12 +4326,24 @@ public final class BlockEditorController {
         visualSnapTarget = null;
         lastHoveredSnapTarget = null;
         dragBaseStatementSnaps.clear();
+        groupDragThreads.clear();
+        groupDragStacks.clear();
+        groupDragExprs.clear();
+        pendingCollapseThread = null;
+        pendingCollapseBlock = null;
+        pendingCollapseBlockLayout = null;
+        pendingCollapseExpr = null;
+        marqueeBaseThreads.clear();
+        marqueeBaseBlocks.clear();
+        marqueeBaseExprs.clear();
         rejectedElseChainNearInvalidPrev = false;
         hoveredHatAttachStack = null;
         lastSnapHoverSoundMs = 0L;
     }
 
     public void performUndo() {
+        closeDropdown();
+        clearCustomDeleteConfirm();
         EditorDocument prev = undoRedo.undo(document);
         if (prev != null) {
             this.document = prev;
@@ -3330,6 +4357,8 @@ public final class BlockEditorController {
     }
 
     public void performRedo() {
+        closeDropdown();
+        clearCustomDeleteConfirm();
         EditorDocument next = undoRedo.redo(document);
         if (next != null) {
             this.document = next;
@@ -3355,9 +4384,9 @@ public final class BlockEditorController {
         }
     }
 
-    private void saveCurrentScript(boolean activate) {
+    private boolean saveCurrentScript(boolean activate) {
         if (host == null) {
-            return;
+            return false;
         }
         try {
             ScriptIr ir = document.toScriptIr();
@@ -3366,10 +4395,13 @@ public final class BlockEditorController {
                     : currentFileName;
             host.saveScript(file, ir, activate);
             this.currentFileName = file.endsWith(".json") ? file : file + ".json";
+            markDocumentClean();
             setStatus(activate ? "已保存并运行" : "已保存", 0xFF4ADE80);
+            return true;
         } catch (Exception e) {
             playSound(UiSoundEvent.ERROR_BEEP);
             setStatus("保存失败: " + e.getMessage(), 0xFFF87171);
+            return false;
         }
     }
 
@@ -3386,6 +4418,12 @@ public final class BlockEditorController {
     }
 
     private void selectThread(EditorThread thread) {
+        selectedThreads.clear();
+        selectedBlocks.clear();
+        selectedFloatingExprs.clear();
+        if (thread != null) {
+            selectedThreads.add(thread);
+        }
         this.selectedThread = thread;
         this.selectedBlock = null;
         this.selectedParentList = null;
@@ -3394,14 +4432,26 @@ public final class BlockEditorController {
     }
 
     private void selectBlock(EditorThread ownerThread, BlockLayoutEngine.BlockLayout bl) {
+        selectedThreads.clear();
+        selectedBlocks.clear();
+        selectedFloatingExprs.clear();
+        if (bl != null && bl.block != null) {
+            selectedBlocks.add(bl.block);
+        }
         this.selectedThread = ownerThread;
-        this.selectedBlock = bl.block;
-        this.selectedParentList = bl.parentList;
-        this.selectedIndexInParent = bl.indexInParent;
+        this.selectedBlock = bl != null ? bl.block : null;
+        this.selectedParentList = bl != null ? bl.parentList : null;
+        this.selectedIndexInParent = bl != null ? bl.indexInParent : -1;
         this.selectedFloatingExpr = null;
     }
 
     private void selectFloatingExpr(FloatingExpr expr) {
+        selectedThreads.clear();
+        selectedBlocks.clear();
+        selectedFloatingExprs.clear();
+        if (expr != null) {
+            selectedFloatingExprs.add(expr);
+        }
         this.selectedThread = null;
         this.selectedBlock = null;
         this.selectedParentList = null;
@@ -3410,14 +4460,546 @@ public final class BlockEditorController {
     }
 
     private void clearSelection() {
+        selectedThreads.clear();
+        selectedBlocks.clear();
+        selectedFloatingExprs.clear();
         this.selectedThread = null;
+        this.selectedCustomDef = null;
         this.selectedBlock = null;
         this.selectedParentList = null;
         this.selectedIndexInParent = -1;
         this.selectedFloatingExpr = null;
     }
 
+    private boolean isThreadSelected(EditorThread t) {
+        return t != null && containsIdentity(selectedThreads, t);
+    }
+
+    private boolean isBlockSelected(EditorBlock b) {
+        return b != null && containsIdentity(selectedBlocks, b);
+    }
+
+    private boolean isFloatingExprSelected(FloatingExpr fe) {
+        return fe != null && containsIdentity(selectedFloatingExprs, fe);
+    }
+
+    private static <T> boolean containsIdentity(List<T> list, T item) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == item) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static <T> boolean removeIdentity(List<T> list, T item) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == item) {
+                list.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static <T> void addIdentityUnique(List<T> list, T item) {
+        if (item != null && !containsIdentity(list, item)) {
+            list.add(item);
+        }
+    }
+
+    public int getTotalSelectedCount() {
+        return selectedThreads.size() + selectedBlocks.size() + selectedFloatingExprs.size();
+    }
+
+    private boolean hasMultiSelection() {
+        return getTotalSelectedCount() > 1;
+    }
+
+    private void toggleThreadSelection(EditorThread t) {
+        if (!removeIdentity(selectedThreads, t)) {
+            addIdentityUnique(selectedThreads, t);
+        }
+        syncSingleSelectionFields();
+    }
+
+    private void toggleBlockSelection(EditorBlock b) {
+        if (!removeIdentity(selectedBlocks, b)) {
+            addIdentityUnique(selectedBlocks, b);
+        }
+        syncSingleSelectionFields();
+    }
+
+    private void toggleFloatingExprSelection(FloatingExpr fe) {
+        if (!removeIdentity(selectedFloatingExprs, fe)) {
+            addIdentityUnique(selectedFloatingExprs, fe);
+        }
+        syncSingleSelectionFields();
+    }
+
+    private void syncSingleSelectionFields() {
+        if (getTotalSelectedCount() != 1) {
+            this.selectedThread = null;
+            this.selectedBlock = null;
+            this.selectedParentList = null;
+            this.selectedIndexInParent = -1;
+            this.selectedFloatingExpr = null;
+            return;
+        }
+        if (!selectedThreads.isEmpty()) {
+            this.selectedThread = selectedThreads.get(0);
+            this.selectedBlock = null;
+            this.selectedParentList = null;
+            this.selectedIndexInParent = -1;
+            this.selectedFloatingExpr = null;
+            return;
+        }
+        if (!selectedFloatingExprs.isEmpty()) {
+            this.selectedThread = null;
+            this.selectedBlock = null;
+            this.selectedParentList = null;
+            this.selectedIndexInParent = -1;
+            this.selectedFloatingExpr = selectedFloatingExprs.get(0);
+            return;
+        }
+        EditorBlock solo = selectedBlocks.get(0);
+        BlockLayoutEngine.BlockLayout found = findBlockLayoutByRef(solo);
+        this.selectedThread = found != null ? found.ownerThread : null;
+        this.selectedBlock = solo;
+        this.selectedParentList = found != null ? found.parentList : null;
+        this.selectedIndexInParent = found != null ? found.indexInParent : -1;
+        this.selectedFloatingExpr = null;
+    }
+
+    private BlockLayoutEngine.BlockLayout findBlockLayoutByRef(EditorBlock target) {
+        if (lastLayout == null || target == null) {
+            return null;
+        }
+        for (BlockLayoutEngine.ThreadLayout tl : lastLayout.threads) {
+            for (BlockLayoutEngine.BlockLayout bl : tl.blocks) {
+                if (bl.block == target) {
+                    return bl;
+                }
+            }
+        }
+        for (BlockLayoutEngine.FloatingStackLayout fl : lastLayout.floatingStacks) {
+            for (BlockLayoutEngine.BlockLayout bl : fl.blocks) {
+                if (bl.block == target) {
+                    return bl;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void beginMultiGroupDrag(
+            double mouseX,
+            double mouseY,
+            EditorThread collapseThread,
+            EditorBlock collapseBlock,
+            BlockLayoutEngine.BlockLayout collapseBlockLayout,
+            FloatingExpr collapseExpr
+    ) {
+        this.dragKind = DragKind.MULTI_GROUP;
+        this.dragActivated = false;
+        this.dragStartX = mouseX;
+        this.dragStartY = mouseY;
+        this.pendingCollapseThread = collapseThread;
+        this.pendingCollapseBlock = collapseBlock;
+        this.pendingCollapseBlockLayout = collapseBlockLayout;
+        this.pendingCollapseExpr = collapseExpr;
+    }
+
+    private static boolean rectsIntersect(Rect a, Rect b) {
+        return a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y;
+    }
+
+    private static boolean blockFrameIntersects(BlockLayoutEngine.BlockLayout bl, Rect area) {
+        if (rectsIntersect(bl.headerBounds, area)) {
+            return true;
+        }
+        if (bl.footerBounds != null && rectsIntersect(bl.footerBounds, area)) {
+            return true;
+        }
+        if (bl.block.isCBlock()) {
+            int spineH = Math.max(0, bl.totalBounds.bottom() - bl.headerBounds.bottom());
+            if (spineH > 0) {
+                Rect spine = new Rect(bl.headerBounds.x, bl.headerBounds.bottom(), BlockLayoutEngine.C_SPINE_WIDTH, spineH);
+                if (rectsIntersect(spine, area)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void updateMarqueeSelection() {
+        if (lastLayout == null) {
+            return;
+        }
+        int canvasX = getCanvasLeft();
+        double wx1 = viewport.screenToWorldX(Math.min(dragStartX, marqueeCurX), canvasX);
+        double wy1 = viewport.screenToWorldY(Math.min(dragStartY, marqueeCurY), 0);
+        double wx2 = viewport.screenToWorldX(Math.max(dragStartX, marqueeCurX), canvasX);
+        double wy2 = viewport.screenToWorldY(Math.max(dragStartY, marqueeCurY), 0);
+        Rect marqueeWorld = new Rect(
+                (int) Math.floor(wx1),
+                (int) Math.floor(wy1),
+                Math.max(1, (int) Math.ceil(wx2 - wx1)),
+                Math.max(1, (int) Math.ceil(wy2 - wy1))
+        );
+
+        selectedThreads.clear();
+        selectedBlocks.clear();
+        selectedFloatingExprs.clear();
+        if (marqueeAdditive) {
+            selectedThreads.addAll(marqueeBaseThreads);
+            selectedBlocks.addAll(marqueeBaseBlocks);
+            selectedFloatingExprs.addAll(marqueeBaseExprs);
+        }
+
+        for (BlockLayoutEngine.ThreadLayout tl : lastLayout.threads) {
+            if (rectsIntersect(tl.hatCapBounds, marqueeWorld) || rectsIntersect(tl.hatHeaderBounds, marqueeWorld)) {
+                addIdentityUnique(selectedThreads, tl.thread);
+            }
+            for (BlockLayoutEngine.BlockLayout bl : tl.blocks) {
+                if (blockFrameIntersects(bl, marqueeWorld)) {
+                    addIdentityUnique(selectedBlocks, bl.block);
+                }
+            }
+        }
+        for (BlockLayoutEngine.FloatingStackLayout fl : lastLayout.floatingStacks) {
+            for (BlockLayoutEngine.BlockLayout bl : fl.blocks) {
+                if (blockFrameIntersects(bl, marqueeWorld)) {
+                    addIdentityUnique(selectedBlocks, bl.block);
+                }
+            }
+        }
+        for (BlockLayoutEngine.FloatingExprLayout fel : lastLayout.floatingExprs) {
+            if (fel.exprLayout != null && rectsIntersect(fel.exprLayout.bounds, marqueeWorld)) {
+                addIdentityUnique(selectedFloatingExprs, fel.floatingExpr);
+            }
+        }
+        syncSingleSelectionFields();
+    }
+
+    private List<EditorBlock> computeIndependentSelectedBlocks() {
+        List<EditorBlock> result = new ArrayList<EditorBlock>();
+        for (EditorBlock b : selectedBlocks) {
+            boolean insideSelectedThread = false;
+            for (EditorThread t : selectedThreads) {
+                if (blockListContainsSubtree(t.getBody(), b)) {
+                    insideSelectedThread = true;
+                    break;
+                }
+            }
+            if (insideSelectedThread) {
+                continue;
+            }
+            boolean strictDescendantOfOther = false;
+            for (EditorBlock other : selectedBlocks) {
+                if (other != b && other.containsSubtreeBlock(b)) {
+                    strictDescendantOfOther = true;
+                    break;
+                }
+            }
+            if (!strictDescendantOfOther) {
+                result.add(b);
+            }
+        }
+        return result;
+    }
+
+    private static boolean blockListContainsSubtree(List<EditorBlock> list, EditorBlock target) {
+        if (list == null) {
+            return false;
+        }
+        for (EditorBlock b : list) {
+            if (b.containsSubtreeBlock(target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void activateMultiGroupDrag() {
+        undoRedo.pushSnapshot(document);
+        groupDragThreads.clear();
+        groupDragStacks.clear();
+        groupDragExprs.clear();
+
+        for (EditorThread t : selectedThreads) {
+            groupDragThreads.add(new GroupThreadItem(t, t.getX(), t.getY()));
+        }
+        for (FloatingExpr fe : selectedFloatingExprs) {
+            groupDragExprs.add(new GroupExprItem(fe, fe.getX(), fe.getY()));
+        }
+
+        List<EditorBlock> independent = computeIndependentSelectedBlocks();
+        if (!independent.isEmpty()) {
+            List<FloatingStack> existingStacks = new ArrayList<FloatingStack>(document.getFloatingStacks());
+            for (FloatingStack fs : existingStacks) {
+                List<EditorBlock> top = fs.getBlocks();
+                boolean allSelected = !top.isEmpty();
+                for (EditorBlock b : top) {
+                    if (!containsIdentity(independent, b)) {
+                        allSelected = false;
+                        break;
+                    }
+                }
+                if (allSelected) {
+                    groupDragStacks.add(new GroupStackItem(fs, fs.getX(), fs.getY()));
+                } else {
+                    extractSelectedRunsToGroup(top, independent);
+                }
+            }
+            for (EditorThread t : document.getThreads()) {
+                if (!isThreadSelected(t)) {
+                    extractSelectedRunsToGroup(t.getBody(), independent);
+                }
+            }
+            pruneEmptyFloatingStacks();
+        }
+
+        dragBaseStatementSnaps.clear();
+        if (isSingleStackGroupDrag()) {
+            FloatingStack solo = groupDragStacks.get(0).stack;
+            if (lastRenderContext != null) {
+                BlockLayoutEngine.LayoutSnapshot baseLayout = layoutEngine.compute(document, lastRenderContext, null, null);
+                for (SnapTarget st : baseLayout.statementSnapTargets) {
+                    if (st.getOwnerFloatingStack() != solo) {
+                        dragBaseStatementSnaps.add(st);
+                    }
+                }
+            }
+        }
+    }
+
+    private void extractSelectedRunsToGroup(List<EditorBlock> list, List<EditorBlock> independent) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        // First recurse into unselected C-blocks so nested selected runs extract safely
+        for (EditorBlock b : list) {
+            if (!containsIdentity(independent, b) && b.isCBlock()) {
+                extractSelectedRunsToGroup(b.getDoBlocks(), independent);
+                extractSelectedRunsToGroup(b.getElseBlocks(), independent);
+            }
+        }
+        int i = 0;
+        while (i < list.size()) {
+            if (containsIdentity(independent, list.get(i))) {
+                int start = i;
+                while (i < list.size() && containsIdentity(independent, list.get(i))) {
+                    i++;
+                }
+                EditorBlock first = list.get(start);
+                BlockLayoutEngine.BlockLayout bl = findBlockLayoutByRef(first);
+                double rx = bl != null ? bl.headerBounds.x : 120.0;
+                double ry = bl != null ? bl.headerBounds.y : 120.0;
+                FloatingStack fs = new FloatingStack(rx, ry);
+                for (int k = start; k < i; k++) {
+                    fs.getBlocks().add(list.remove(start));
+                }
+                document.getFloatingStacks().add(fs);
+                groupDragStacks.add(new GroupStackItem(fs, rx, ry));
+                i = start;
+            } else {
+                i++;
+            }
+        }
+    }
+
+    private boolean isSingleStackGroupDrag() {
+        return groupDragThreads.isEmpty() && groupDragExprs.isEmpty() && groupDragStacks.size() == 1;
+    }
+
+    private void updateActiveSnapTargetForSoloGroup(double mouseX, double mouseY) {
+        SnapTarget prevActive = activeSnapTarget;
+        activeSnapTarget = null;
+        int canvasX = getCanvasLeft();
+        if (mouseX < canvasX || groupDragStacks.size() != 1) {
+            lastHoveredSnapTarget = null;
+            return;
+        }
+        FloatingStack solo = groupDragStacks.get(0).stack;
+        if (solo.getBlocks().isEmpty()) {
+            return;
+        }
+        double worldX = viewport.screenToWorldX(mouseX, canvasX);
+        double worldY = viewport.screenToWorldY(mouseY, 0);
+        double enterRadius = getEffectiveSnapEnterRadius();
+        double exitRadius = getEffectiveSnapExitRadius();
+        SnapTarget prevStmt = (prevActive != null && prevActive.getKind() == SnapTarget.Kind.STATEMENT_INSERT) ? prevActive : null;
+        double prevDist = Double.MAX_VALUE;
+        SnapTarget bestOther = null;
+        double bestOtherDist = enterRadius;
+        for (SnapTarget target : dragBaseStatementSnaps) {
+            if (target.getOwnerFloatingStack() == solo) {
+                continue;
+            }
+            if (!canInsertChainAt(solo.getBlocks(), target.getTargetList(), target.getInsertIndex())) {
+                continue;
+            }
+            double dist = distanceToRect(worldX, worldY, target.getHighlightRect());
+            if (prevStmt != null && isSameSnapTarget(prevStmt, target)) {
+                prevDist = dist;
+            } else if (dist <= bestOtherDist) {
+                bestOtherDist = dist;
+                bestOther = target;
+            }
+        }
+        if (prevStmt != null && prevDist <= exitRadius) {
+            activeSnapTarget = prevStmt;
+        }
+        if (bestOther != null && (activeSnapTarget == null || bestOtherDist + 4.0 < prevDist)) {
+            activeSnapTarget = bestOther;
+        }
+        if (activeSnapTarget != null && !isSameSnapTarget(activeSnapTarget, lastHoveredSnapTarget)) {
+            playSnapHoverDebounced();
+        }
+        lastHoveredSnapTarget = activeSnapTarget;
+    }
+
+    private boolean deleteMultiSelection() {
+        undoRedo.pushSnapshot(document);
+        for (EditorThread t : selectedThreads) {
+            document.getThreads().remove(t);
+        }
+        List<EditorBlock> independent = computeIndependentSelectedBlocks();
+        for (EditorThread t : document.getThreads()) {
+            removeBlocksByIdentity(t.getBody(), independent);
+        }
+        for (FloatingStack fs : document.getFloatingStacks()) {
+            removeBlocksByIdentity(fs.getBlocks(), independent);
+        }
+        for (FloatingExpr fe : selectedFloatingExprs) {
+            document.getFloatingExprs().remove(fe);
+        }
+        pruneEmptyFloatingStacks();
+        clearSelection();
+        playSound(UiSoundEvent.DELETE_BLOCK);
+        revalidateDocument();
+        setStatus("已删除所选内容", 0xFFFACC15);
+        return true;
+    }
+
+    private static void removeBlocksByIdentity(List<EditorBlock> list, List<EditorBlock> targets) {
+        if (list == null || targets.isEmpty()) {
+            return;
+        }
+        for (int i = list.size() - 1; i >= 0; i--) {
+            EditorBlock b = list.get(i);
+            if (containsIdentity(targets, b)) {
+                list.remove(i);
+            } else if (b.isCBlock()) {
+                removeBlocksByIdentity(b.getDoBlocks(), targets);
+                removeBlocksByIdentity(b.getElseBlocks(), targets);
+            }
+        }
+    }
+
+    private void duplicateMultiSelection() {
+        undoRedo.pushSnapshot(document);
+        List<EditorThread> newThreads = new ArrayList<EditorThread>();
+        List<EditorBlock> newBlocks = new ArrayList<EditorBlock>();
+        List<FloatingExpr> newExprs = new ArrayList<FloatingExpr>();
+
+        for (EditorThread t : selectedThreads) {
+            EditorThread copy = t.deepCopy(true);
+            copy.setX(t.getX() + 24.0);
+            copy.setY(t.getY() + 24.0);
+            document.getThreads().add(copy);
+            newThreads.add(copy);
+        }
+        for (FloatingExpr fe : selectedFloatingExprs) {
+            FloatingExpr copy = new FloatingExpr(
+                    fe.getX() + 24.0,
+                    fe.getY() + 24.0,
+                    fe.getExpr() != null ? fe.getExpr().deepCopy() : null
+            );
+            document.getFloatingExprs().add(copy);
+            newExprs.add(copy);
+        }
+        List<EditorBlock> independent = computeIndependentSelectedBlocks();
+        if (!independent.isEmpty()) {
+            for (EditorThread t : document.getThreads()) {
+                if (!containsIdentity(selectedThreads, t) && !containsIdentity(newThreads, t)) {
+                    cloneSelectedRunsFromList(t.getBody(), independent, newBlocks);
+                }
+            }
+            List<FloatingStack> origStacks = new ArrayList<FloatingStack>(document.getFloatingStacks());
+            for (FloatingStack fs : origStacks) {
+                cloneSelectedRunsFromList(fs.getBlocks(), independent, newBlocks);
+            }
+        }
+
+        selectedThreads.clear();
+        selectedBlocks.clear();
+        selectedFloatingExprs.clear();
+        selectedThreads.addAll(newThreads);
+        selectedBlocks.addAll(newBlocks);
+        selectedFloatingExprs.addAll(newExprs);
+        syncSingleSelectionFields();
+        playSound(UiSoundEvent.DUPLICATE_BLOCK);
+        revalidateDocument();
+        setStatus("已复制所选内容 (" + getTotalSelectedCount() + ")", 0xFF4ADE80);
+    }
+
+    private void cloneSelectedRunsFromList(List<EditorBlock> list, List<EditorBlock> independent, List<EditorBlock> outNewBlocks) {
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        int i = 0;
+        while (i < list.size()) {
+            EditorBlock cur = list.get(i);
+            if (containsIdentity(independent, cur)) {
+                int start = i;
+                while (i < list.size() && containsIdentity(independent, list.get(i))) {
+                    i++;
+                }
+                BlockLayoutEngine.BlockLayout bl = findBlockLayoutByRef(cur);
+                double rx = (bl != null ? bl.headerBounds.x : 120.0) + 24.0;
+                double ry = (bl != null ? bl.headerBounds.y : 120.0) + 24.0;
+                FloatingStack fs = new FloatingStack(rx, ry);
+                for (int k = start; k < i; k++) {
+                    EditorBlock clone = list.get(k).deepCopy(true);
+                    fs.getBlocks().add(clone);
+                    outNewBlocks.add(clone);
+                }
+                document.getFloatingStacks().add(fs);
+            } else {
+                if (cur.isCBlock()) {
+                    cloneSelectedRunsFromList(cur.getDoBlocks(), independent, outNewBlocks);
+                    cloneSelectedRunsFromList(cur.getElseBlocks(), independent, outNewBlocks);
+                }
+                i++;
+            }
+        }
+    }
+
+    public List<EditorThread> getSelectedThreads() {
+        return Collections.unmodifiableList(selectedThreads);
+    }
+
+    public List<EditorBlock> getSelectedBlocks() {
+        return Collections.unmodifiableList(selectedBlocks);
+    }
+
+    public List<FloatingExpr> getSelectedFloatingExprs() {
+        return Collections.unmodifiableList(selectedFloatingExprs);
+    }
+
+    public boolean isMarqueeActive() {
+        return dragKind == DragKind.MARQUEE_SELECT && dragActivated;
+    }
+
+    public void setCtrlHeld(boolean ctrlHeld) {
+        this.ctrlHeld = ctrlHeld;
+    }
+
     public void openQuickFix(ValidationIssue issue, EditorBlock block) {
+        closeDropdown();
         this.activeQuickFixIssue = issue;
         this.activeQuickFixBlock = block;
         this.quickFixReplaceAll = false;
@@ -3534,6 +5116,7 @@ public final class BlockEditorController {
         loadScriptRects.clear();
         paletteButtons.clear();
         addVariableButtonRect = new Rect(0, 0, 0, 0);
+        createCustomButtonRect = new Rect(0, 0, 0, 0);
         totalPaletteContentHeight = 0;
 
         if (activeRailTab == RailTab.MENU) {
@@ -3641,6 +5224,12 @@ public final class BlockEditorController {
                 int btnW = DRAWER_WIDTH - 24;
                 int btnH = 20;
                 addVariableButtonRect = new Rect(RAIL_WIDTH + 12, fy + (DRAWER_ADD_FOOTER_HEIGHT - btnH) / 2, btnW, btnH);
+            } else if (activeRailTab == RailTab.CUSTOM) {
+                varManageButtons.clear();
+                int fy = screenHeight - DRAWER_ADD_FOOTER_HEIGHT;
+                int btnW = DRAWER_WIDTH - 24;
+                int btnH = 20;
+                createCustomButtonRect = new Rect(RAIL_WIDTH + 12, fy + (DRAWER_ADD_FOOTER_HEIGHT - btnH) / 2, btnW, btnH);
             } else {
                 varManageButtons.clear();
             }
@@ -3871,6 +5460,19 @@ public final class BlockEditorController {
     }
 
     private void rewriteCustomBlockDefinitions(String targetVar, String newName, boolean deleteMode) {
+        for (EditorCustomDef ed : document.getCustomDefs()) {
+            if (deleteMode) {
+                clearVarInBlocks(ed.getBody(), targetVar);
+            } else {
+                renameVarInBlocks(ed.getBody(), targetVar, newName);
+            }
+            if (host != null) {
+                try {
+                    host.saveCustomBlock(ed.toCustomBlockDef());
+                } catch (Exception ignored) {
+                }
+            }
+        }
         List<CustomBlockDef> customs = document.getCustomBlocks();
         for (int i = 0; i < customs.size(); i++) {
             CustomBlockDef def = customs.get(i);
@@ -3942,6 +5544,9 @@ public final class BlockEditorController {
         renameVarInExpr(expr.getIndexExpr(), oldName, newName);
         renameVarInExpr(expr.getItemIdExpr(), oldName, newName);
         renameVarInExpr(expr.getMaxDistanceExpr(), oldName, newName);
+        for (EditorExpr p : expr.getParts()) {
+            renameVarInExpr(p, oldName, newName);
+        }
     }
 
     private static void clearVarInBlocks(List<EditorBlock> blocks, String varName) {
@@ -4013,6 +5618,15 @@ public final class BlockEditorController {
         else clearVarInExpr(expr.getItemIdExpr(), varName);
         if (isMatchingGetVar(expr.getMaxDistanceExpr(), varName)) expr.setMaxDistanceExpr(null);
         else clearVarInExpr(expr.getMaxDistanceExpr(), varName);
+        List<EditorExpr> parts = expr.getParts();
+        for (int i = 0; i < parts.size(); i++) {
+            EditorExpr p = parts.get(i);
+            if (isMatchingGetVar(p, varName)) {
+                parts.set(i, null);
+            } else {
+                clearVarInExpr(p, varName);
+            }
+        }
     }
 
     private static boolean isMatchingGetVar(EditorExpr expr, String varName) {
@@ -4132,8 +5746,18 @@ public final class BlockEditorController {
         return drawerOpen;
     }
 
+    private void setDrawerOpenPreservingCanvas(boolean open) {
+        if (this.drawerOpen == open) {
+            return;
+        }
+        int oldLeft = getCanvasLeft();
+        this.drawerOpen = open;
+        int newLeft = getCanvasLeft();
+        viewport.panByScreenDelta(oldLeft - newLeft, 0);
+    }
+
     public void setDrawerOpen(boolean drawerOpen) {
-        this.drawerOpen = drawerOpen;
+        setDrawerOpenPreservingCanvas(drawerOpen);
     }
 
     public boolean isGridVisible() {
@@ -4158,5 +5782,1300 @@ public final class BlockEditorController {
 
     public String getStatusText() {
         return statusText;
+    }
+
+    public boolean isDropdownOpen() {
+        return (activeDropdownExpr != null || activeDropdownBlock != null || activeDropdownThread != null)
+                && activeDropdownSlotIndex >= 0
+                && !activeDropdownOptions.isEmpty();
+    }
+
+    public boolean isKeyCaptureActive() {
+        return (activeKeyCaptureBlock != null || activeKeyCaptureExpr != null || activeKeyCaptureThread != null)
+                && activeKeyCaptureSlotIndex >= 0;
+    }
+
+    private boolean matchesActiveKeyCapture(ParamSlot slot) {
+        if (slot == null || slot.getSlotIndexInOwner() != activeKeyCaptureSlotIndex) {
+            return false;
+        }
+        if (activeKeyCaptureExpr != null) {
+            return slot.getParentExpr() == activeKeyCaptureExpr;
+        }
+        if (activeKeyCaptureBlock != null) {
+            return slot.getParentExpr() == null && slot.getOwnerBlock() == activeKeyCaptureBlock;
+        }
+        return activeKeyCaptureThread != null
+                && slot.getParentExpr() == null
+                && slot.getOwnerBlock() == null
+                && slot.getOwnerThread() == activeKeyCaptureThread;
+    }
+
+    private void beginKeyCapture(ParamSlot slot) {
+        closeDropdown();
+        cancelInlineAndVarCreation();
+        activeKeyCaptureExpr = slot.getParentExpr();
+        activeKeyCaptureBlock = slot.getParentExpr() == null ? slot.getOwnerBlock() : null;
+        activeKeyCaptureThread = (slot.getParentExpr() == null && slot.getOwnerBlock() == null) ? slot.getOwnerThread() : null;
+        activeKeyCaptureSlotIndex = slot.getSlotIndexInOwner();
+        keyCaptureHeldTokens.clear();
+        keyCaptureChordTokens.clear();
+        activeKeyCaptureScreenRect = worldToScreenRect(slot.getBounds());
+    }
+
+    public void cancelKeyCapture() {
+        activeKeyCaptureThread = null;
+        activeKeyCaptureBlock = null;
+        activeKeyCaptureExpr = null;
+        activeKeyCaptureSlotIndex = -1;
+        keyCaptureHeldTokens.clear();
+        keyCaptureChordTokens.clear();
+        activeKeyCaptureScreenRect = new Rect(0, 0, 0, 0);
+    }
+
+    private ParamSlot findActiveKeyCaptureSlot() {
+        if (!isKeyCaptureActive() || lastLayout == null) {
+            return null;
+        }
+        for (ParamSlot s : lastLayout.allParamSlots) {
+            if (s.getKind() == ParamSlot.ParamKind.KEY_CAPTURE && matchesActiveKeyCapture(s)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    // --- Exit confirmation modal dialog & dirty tracking ---
+
+    private String snapshotCurrentDocument() {
+        if (document == null) {
+            return "";
+        }
+        try {
+            return IrSerializer.serialize(document.toScriptIr());
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private void markDocumentClean() {
+        this.cleanDocumentSnapshot = snapshotCurrentDocument();
+    }
+
+    public boolean hasUnsavedChanges() {
+        return document != null && !snapshotCurrentDocument().equals(cleanDocumentSnapshot);
+    }
+
+    private void requestExitEditor() {
+        if (!hasUnsavedChanges()) {
+            closeDropdown();
+            cancelInlineAndVarCreation();
+            closeQuickFix();
+            if (host != null) {
+                host.closeEditor();
+            }
+            return;
+        }
+        openExitConfirmDialog();
+    }
+
+    private void openExitConfirmDialog() {
+        closeDropdown();
+        cancelInlineAndVarCreation();
+        closeQuickFix();
+        exitConfirmDialogOpen = true;
+        playSound(UiSoundEvent.BUTTON_CLICK);
+    }
+
+    private void rebuildExitDialogLayout() {
+        if (!exitConfirmDialogOpen) {
+            exitDialogRect = new Rect(0, 0, 0, 0);
+            exitDialogSaveRect = new Rect(0, 0, 0, 0);
+            exitDialogDiscardRect = new Rect(0, 0, 0, 0);
+            exitDialogCancelRect = new Rect(0, 0, 0, 0);
+            return;
+        }
+        int dw = 240;
+        int dh = 96;
+        int dx = Math.max(8, (screenWidth - dw) / 2);
+        int dy = Math.max(20, (screenHeight - dh) / 2);
+        exitDialogRect = new Rect(dx, dy, dw, dh);
+        int btnY = dy + dh - 28;
+        exitDialogSaveRect = new Rect(dx + 13, btnY, 66, 20);
+        exitDialogDiscardRect = new Rect(dx + 87, btnY, 66, 20);
+        exitDialogCancelRect = new Rect(dx + 161, btnY, 66, 20);
+    }
+
+    private void renderExitConfirmDialog(IRenderContext rc, int mouseX, int mouseY) {
+        Rect r = exitDialogRect;
+        rc.nextLayer();
+        rc.fillRect(0, 0, screenWidth, screenHeight, 0x88000000);
+        rc.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 0xF4171A21);
+        rc.nextLayer();
+        rc.drawBorder(r.x, r.y, r.w, r.h, 0xFF38BDF8, 1);
+        rc.drawText("是否保存当前脚本？", r.x + 14, r.y + 12, 0xFFFFFFFF, true);
+        String sub = "脚本: " + (document != null ? document.getScriptName() : "");
+        rc.drawText(sub, r.x + 14, r.y + 32, 0xFF94A3B8, false);
+
+        boolean saveHover = exitDialogSaveRect.contains(mouseX, mouseY);
+        boolean discardHover = exitDialogDiscardRect.contains(mouseX, mouseY);
+        boolean cancelHover = exitDialogCancelRect.contains(mouseX, mouseY);
+        BlockShapeRenderer.drawTactileButton(rc, exitDialogSaveRect.x, exitDialogSaveRect.y,
+                exitDialogSaveRect.w, exitDialogSaveRect.h, "保存",
+                saveHover ? 0xFF38BDF8 : 0xFF00A8E8, 0xFFFFFFFF, false, saveHover);
+        BlockShapeRenderer.drawTactileButton(rc, exitDialogDiscardRect.x, exitDialogDiscardRect.y,
+                exitDialogDiscardRect.w, exitDialogDiscardRect.h, "不保存",
+                discardHover ? 0xFFDC2626 : 0xFF991B1B, 0xFFFFFFFF, false, discardHover);
+        BlockShapeRenderer.drawTactileButton(rc, exitDialogCancelRect.x, exitDialogCancelRect.y,
+                exitDialogCancelRect.w, exitDialogCancelRect.h, "取消",
+                cancelHover ? 0xFF334155 : 0xFF252A33, 0xFFE2E8F0, false, cancelHover);
+    }
+
+    public boolean isExitConfirmDialogOpen() {
+        return exitConfirmDialogOpen;
+    }
+
+    public Rect getExitDialogSaveRect() {
+        return exitDialogSaveRect;
+    }
+
+    public Rect getExitDialogDiscardRect() {
+        return exitDialogDiscardRect;
+    }
+
+    public Rect getExitDialogCancelRect() {
+        return exitDialogCancelRect;
+    }
+
+    // --- Game ID Chinese autocomplete popup ---
+
+    public boolean isSuggestPopupOpen() {
+        return inlineEditor.isActive() && activeSuggestCategory != GameIdCategory.NONE && !activeSuggestions.isEmpty();
+    }
+
+    public List<GameIdSuggestion> getActiveSuggestions() {
+        return activeSuggestions;
+    }
+
+    public Rect getSuggestMenuRect() {
+        return suggestMenuRect;
+    }
+
+    public int getActiveSuggestHighlight() {
+        return activeSuggestHighlight;
+    }
+
+    public int getActiveSuggestScroll() {
+        return activeSuggestScroll;
+    }
+
+    private void clearSuggestPopup() {
+        activeSuggestCategory = GameIdCategory.NONE;
+        activeSuggestions = Collections.emptyList();
+        activeSuggestScroll = 0;
+        activeSuggestHighlight = 0;
+        suggestUserNavigated = false;
+        suggestDraggingThumb = false;
+        suggestThumbDragOffsetY = 0;
+        suggestMenuRect = new Rect(0, 0, 0, 0);
+        suggestScrollbarTrackRect = new Rect(0, 0, 0, 0);
+        suggestScrollbarThumbRect = new Rect(0, 0, 0, 0);
+    }
+
+    private void refreshSuggestions() {
+        if (host == null || !inlineEditor.isActive() || activeSuggestCategory == GameIdCategory.NONE) {
+            activeSuggestions = Collections.emptyList();
+            return;
+        }
+        List<GameIdSuggestion> results = host.suggestGameIds(activeSuggestCategory, inlineEditor.getText(), SUGGEST_MAX_RESULTS);
+        activeSuggestions = results == null ? Collections.<GameIdSuggestion>emptyList() : results;
+        activeSuggestScroll = 0;
+        activeSuggestHighlight = 0;
+        suggestUserNavigated = false;
+    }
+
+    private void commitSuggestionAt(int index) {
+        if (index < 0 || index >= activeSuggestions.size()) {
+            return;
+        }
+        GameIdSuggestion chosen = activeSuggestions.get(index);
+        clearSuggestPopup();
+        inlineEditor.replaceAllText(chosen.id);
+        inlineEditor.tryCommit();
+        clearLiveEditTarget();
+        playSound(UiSoundEvent.BUTTON_CLICK);
+    }
+
+    private static boolean containsNonAscii(String s) {
+        if (s == null) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) > 0x7F) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void ensureSuggestHighlightVisible() {
+        int maxScroll = Math.max(0, activeSuggestions.size() - DROPDOWN_MAX_VISIBLE_ROWS);
+        if (activeSuggestHighlight < activeSuggestScroll) {
+            activeSuggestScroll = Math.max(0, activeSuggestHighlight);
+        } else if (activeSuggestHighlight >= activeSuggestScroll + DROPDOWN_MAX_VISIBLE_ROWS) {
+            activeSuggestScroll = Math.min(maxScroll, activeSuggestHighlight - DROPDOWN_MAX_VISIBLE_ROWS + 1);
+        }
+    }
+
+    private void updateSuggestGeometry(IRenderContext rc) {
+        Rect anchor = inlineEditor.getScreenBounds();
+        if (anchor == null) {
+            suggestMenuRect = new Rect(0, 0, 0, 0);
+            return;
+        }
+        float scale = liveEditCanvasActive ? viewport.getZoom() : 1.0f;
+        activeSuggestScale = Math.max(0.05f, scale);
+        int total = activeSuggestions.size();
+        int visible = Math.min(DROPDOWN_MAX_VISIBLE_ROWS, total);
+        boolean hasScroll = total > DROPDOWN_MAX_VISIBLE_ROWS;
+        int maxRowW = 0;
+        for (GameIdSuggestion s : activeSuggestions) {
+            int rowW = 6;
+            if (activeSuggestCategory == GameIdCategory.ALL && !s.categoryTag.isEmpty()) {
+                rowW += rc.measureTextWidth("[" + s.categoryTag + "] ");
+            }
+            rowW += rc.measureTextWidth(s.displayName) + 6 + rc.measureTextWidth(s.id) + 8;
+            maxRowW = Math.max(maxRowW, rowW);
+        }
+        int anchorLogicalW = (int) Math.ceil(anchor.w / activeSuggestScale);
+        suggestLogicalW = Math.max(anchorLogicalW, maxRowW + (hasScroll ? DROPDOWN_SCROLLBAR_WIDTH : 0));
+        suggestLogicalH = visible * DROPDOWN_ROW_HEIGHT;
+        int menuW = Math.max(1, (int) Math.round(suggestLogicalW * activeSuggestScale));
+        int menuH = Math.max(1, (int) Math.round(suggestLogicalH * activeSuggestScale));
+
+        int mx = anchor.x;
+        if (mx + menuW > screenWidth - 6) {
+            mx = Math.max(6, screenWidth - menuW - 6);
+        }
+        int my = anchor.bottom() + 2;
+        if (my + menuH > screenHeight - 6) {
+            my = Math.max(6, anchor.y - menuH - 2);
+        }
+        suggestMenuRect = new Rect(mx, my, menuW, menuH);
+
+        if (hasScroll) {
+            int logicalTrackX = suggestLogicalW - DROPDOWN_SCROLLBAR_WIDTH;
+            int logicalTrackH = Math.max(1, suggestLogicalH - 2);
+            int logicalThumbH = Math.max(12, logicalTrackH * visible / total);
+            int maxScroll = Math.max(1, total - visible);
+            int logicalThumbY = 1 + (logicalTrackH - logicalThumbH) * activeSuggestScroll / maxScroll;
+            suggestScrollbarTrackRect = new Rect(
+                    mx + (int) Math.round(logicalTrackX * activeSuggestScale),
+                    my + (int) Math.round(activeSuggestScale),
+                    Math.max(2, (int) Math.round((DROPDOWN_SCROLLBAR_WIDTH - 1) * activeSuggestScale)),
+                    Math.max(1, (int) Math.round(logicalTrackH * activeSuggestScale))
+            );
+            suggestScrollbarThumbRect = new Rect(
+                    mx + (int) Math.round(logicalTrackX * activeSuggestScale),
+                    my + (int) Math.round(logicalThumbY * activeSuggestScale),
+                    Math.max(2, (int) Math.round((DROPDOWN_SCROLLBAR_WIDTH - 1) * activeSuggestScale)),
+                    Math.max(4, (int) Math.round(logicalThumbH * activeSuggestScale))
+            );
+        } else {
+            suggestScrollbarTrackRect = new Rect(0, 0, 0, 0);
+            suggestScrollbarThumbRect = new Rect(0, 0, 0, 0);
+        }
+    }
+
+    private void renderActiveSuggestPopup(IRenderContext rc, int mouseX, int mouseY) {
+        updateSuggestGeometry(rc);
+        if (suggestMenuRect.w <= 0 || suggestMenuRect.h <= 0) {
+            return;
+        }
+        int total = activeSuggestions.size();
+        int visible = Math.min(DROPDOWN_MAX_VISIBLE_ROWS, total);
+        boolean hasScroll = total > DROPDOWN_MAX_VISIBLE_ROWS;
+        Rect mr = suggestMenuRect;
+        float scale = activeSuggestScale;
+        double localMouseX = (mouseX - mr.x) / scale;
+        double localMouseY = (mouseY - mr.y) / scale;
+        int logicalTrackX = suggestLogicalW - DROPDOWN_SCROLLBAR_WIDTH;
+        int contentW = hasScroll ? logicalTrackX : suggestLogicalW;
+
+        rc.nextLayer();
+        rc.pushMatrix();
+        rc.translate(mr.x, mr.y);
+        rc.scale(scale, scale);
+
+        rc.fillRect(1, 1, Math.max(0, suggestLogicalW - 2), Math.max(0, suggestLogicalH - 2), 0xFF1E2228);
+
+        for (int row = 0; row < visible; row++) {
+            int idx = activeSuggestScroll + row;
+            if (idx < 0 || idx >= total) {
+                break;
+            }
+            GameIdSuggestion s = activeSuggestions.get(idx);
+            int ry = row * DROPDOWN_ROW_HEIGHT;
+            boolean hovering = localMouseX >= 0 && localMouseX < contentW
+                    && localMouseY >= ry && localMouseY < ry + DROPDOWN_ROW_HEIGHT;
+            if (hovering) {
+                activeSuggestHighlight = idx;
+            }
+            boolean highlighted = idx == activeSuggestHighlight;
+            if (highlighted) {
+                rc.fillRect(1, ry + (row == 0 ? 1 : 0), Math.max(0, contentW - 1),
+                        DROPDOWN_ROW_HEIGHT - (row == 0 ? 1 : 0) - (row == visible - 1 ? 1 : 0), 0xFF2B4C6F);
+            }
+            int cx = 6;
+            int ty = BlockShapeRenderer.centerTextY(ry, DROPDOWN_ROW_HEIGHT, rc);
+            if (activeSuggestCategory == GameIdCategory.ALL && !s.categoryTag.isEmpty()) {
+                String tag = "[" + s.categoryTag + "] ";
+                rc.drawText(tag, cx, ty, 0xFF38BDF8, false);
+                cx += rc.measureTextWidth(tag);
+            }
+            rc.drawText(s.displayName, cx, ty, highlighted ? 0xFFFFFFFF : 0xFFF8FAFC, false);
+            cx += rc.measureTextWidth(s.displayName) + 6;
+            rc.drawText(s.id, cx, ty, highlighted ? 0xFFBAE6FD : 0xFF94A3B8, false);
+        }
+
+        if (hasScroll) {
+            int logicalTrackH = Math.max(1, suggestLogicalH - 2);
+            int logicalThumbH = Math.max(12, logicalTrackH * visible / total);
+            int maxScroll = Math.max(1, total - visible);
+            int logicalThumbY = 1 + (logicalTrackH - logicalThumbH) * activeSuggestScroll / maxScroll;
+            rc.fillRect(logicalTrackX, 1, DROPDOWN_SCROLLBAR_WIDTH - 1, logicalTrackH, 0xFF343942);
+            boolean thumbActive = suggestDraggingThumb || suggestScrollbarThumbRect.contains(mouseX, mouseY);
+            rc.fillRect(logicalTrackX, logicalThumbY, DROPDOWN_SCROLLBAR_WIDTH - 1, logicalThumbH,
+                    thumbActive ? 0xFF8B949E : 0xFF68707C);
+        }
+
+        rc.nextLayer();
+        rc.drawBorder(0, 0, suggestLogicalW, suggestLogicalH, 0xFF3B424D, 1);
+        rc.popMatrix();
+    }
+
+    private boolean handleSuggestMouseClicked(double mouseX, double mouseY, int button) {
+        if (button != 0) {
+            return false;
+        }
+        boolean hasScroll = activeSuggestions.size() > DROPDOWN_MAX_VISIBLE_ROWS;
+        if (hasScroll && suggestScrollbarTrackRect.contains(mouseX, mouseY)) {
+            if (suggestScrollbarThumbRect.contains(mouseX, mouseY)) {
+                suggestDraggingThumb = true;
+                suggestThumbDragOffsetY = (int) Math.round(mouseY) - suggestScrollbarThumbRect.y;
+            } else {
+                int maxScroll = Math.max(0, activeSuggestions.size() - DROPDOWN_MAX_VISIBLE_ROWS);
+                double rel = (mouseY - suggestScrollbarTrackRect.y) / Math.max(1.0, suggestScrollbarTrackRect.h);
+                activeSuggestScroll = Math.max(0, Math.min(maxScroll, (int) Math.round(rel * maxScroll)));
+            }
+            return true;
+        }
+        if (suggestMenuRect.contains(mouseX, mouseY)) {
+            double localY = (mouseY - suggestMenuRect.y) / Math.max(0.05f, activeSuggestScale);
+            int row = (int) (localY / DROPDOWN_ROW_HEIGHT);
+            int idx = activeSuggestScroll + row;
+            if (idx >= 0 && idx < activeSuggestions.size()) {
+                commitSuggestionAt(idx);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void updateSuggestScrollFromThumbDrag(double mouseY) {
+        int total = activeSuggestions.size();
+        int visible = Math.min(DROPDOWN_MAX_VISIBLE_ROWS, total);
+        int maxScroll = Math.max(0, total - visible);
+        if (maxScroll <= 0) {
+            activeSuggestScroll = 0;
+            return;
+        }
+        int trackH = suggestScrollbarTrackRect.h;
+        int thumbH = suggestScrollbarThumbRect.h;
+        int travel = Math.max(1, trackH - thumbH);
+        int targetY = (int) Math.round(mouseY) - suggestThumbDragOffsetY;
+        double ratio = Math.max(0.0, Math.min(1.0, (targetY - suggestScrollbarTrackRect.y) / (double) travel));
+        activeSuggestScroll = Math.max(0, Math.min(maxScroll, (int) Math.round(ratio * maxScroll)));
+    }
+
+    private boolean matchesActiveDropdown(ParamSlot slot) {
+        if (slot == null || slot.getSlotIndexInOwner() != activeDropdownSlotIndex) {
+            return false;
+        }
+        if (activeDropdownExpr != null) {
+            return slot.getParentExpr() == activeDropdownExpr;
+        }
+        if (activeDropdownBlock != null) {
+            return slot.getParentExpr() == null && slot.getOwnerBlock() == activeDropdownBlock;
+        }
+        return activeDropdownThread != null
+                && slot.getParentExpr() == null
+                && slot.getOwnerBlock() == null
+                && slot.getOwnerThread() == activeDropdownThread;
+    }
+
+    public Rect getDropdownMenuRect() {
+        return dropdownMenuRect;
+    }
+
+    public int getActiveDropdownHighlight() {
+        return activeDropdownHighlight;
+    }
+
+    public int getActiveDropdownScroll() {
+        return activeDropdownScroll;
+    }
+
+    private void openDropdown(ParamSlot slot) {
+        cancelInlineAndVarCreation();
+        activeDropdownExpr = slot.getParentExpr();
+        activeDropdownBlock = slot.getParentExpr() == null ? slot.getOwnerBlock() : null;
+        activeDropdownThread = (slot.getParentExpr() == null && slot.getOwnerBlock() == null) ? slot.getOwnerThread() : null;
+        activeDropdownSlotIndex = slot.getSlotIndexInOwner();
+        activeDropdownOptions = slot.getDropdownOptions();
+        activeDropdownDraggingThumb = false;
+        String curKey = slot.getTextValue();
+        int selIdx = 0;
+        for (int i = 0; i < activeDropdownOptions.size(); i++) {
+            if (activeDropdownOptions.get(i).key.equals(curKey)) {
+                selIdx = i;
+                break;
+            }
+        }
+        activeDropdownHighlight = selIdx;
+        int maxScroll = Math.max(0, activeDropdownOptions.size() - DROPDOWN_MAX_VISIBLE_ROWS);
+        activeDropdownScroll = Math.max(0, Math.min(maxScroll, selIdx - DROPDOWN_MAX_VISIBLE_ROWS / 2));
+        if (lastRenderContext != null) {
+            updateDropdownGeometry(lastRenderContext, slot);
+        }
+    }
+
+    public void closeDropdown() {
+        activeDropdownThread = null;
+        activeDropdownBlock = null;
+        activeDropdownExpr = null;
+        activeDropdownSlotIndex = -1;
+        activeDropdownOptions = Collections.emptyList();
+        activeDropdownScroll = 0;
+        activeDropdownHighlight = -1;
+        activeDropdownDraggingThumb = false;
+        dropdownTriggerScreenRect = new Rect(0, 0, 0, 0);
+        dropdownMenuRect = new Rect(0, 0, 0, 0);
+        dropdownScrollbarTrackRect = new Rect(0, 0, 0, 0);
+        dropdownScrollbarThumbRect = new Rect(0, 0, 0, 0);
+        dropdownFlippedUp = false;
+    }
+
+    private ParamSlot findActiveDropdownSlot() {
+        if (!isDropdownOpen() || lastLayout == null) {
+            return null;
+        }
+        for (ParamSlot s : lastLayout.allParamSlots) {
+            if (s.getKind() == ParamSlot.ParamKind.DROPDOWN && matchesActiveDropdown(s)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private void updateDropdownGeometry(IRenderContext rc, ParamSlot slot) {
+        dropdownTriggerScreenRect = worldToScreenRect(slot.getBounds());
+        float scale = viewport.getZoom();
+        activeDropdownScale = scale;
+        int total = activeDropdownOptions.size();
+        int visible = Math.min(DROPDOWN_MAX_VISIBLE_ROWS, total);
+        boolean hasScroll = total > DROPDOWN_MAX_VISIBLE_ROWS;
+        int maxOptW = 0;
+        for (InfoCatalog.Option opt : activeDropdownOptions) {
+            int rowW = 3 + (opt.badge != InfoCatalog.BadgeKind.ENUM ? 13 : 0) + rc.measureTextWidth(opt.label) + 8;
+            maxOptW = Math.max(maxOptW, rowW);
+        }
+        dropdownLogicalW = Math.max(slot.getBounds().w, maxOptW + (hasScroll ? DROPDOWN_SCROLLBAR_WIDTH : 0));
+        dropdownLogicalH = visible * DROPDOWN_ROW_HEIGHT;
+        int menuW = Math.max(1, (int) Math.round(dropdownLogicalW * scale));
+        int menuH = Math.max(1, (int) Math.round(dropdownLogicalH * scale));
+        int mx = dropdownTriggerScreenRect.x;
+        if (mx + menuW > screenWidth - 6) {
+            mx = Math.max(6, screenWidth - menuW - 6);
+        }
+        int my = dropdownTriggerScreenRect.bottom();
+        dropdownFlippedUp = false;
+        if (my + menuH > screenHeight - 6) {
+            my = Math.max(6, dropdownTriggerScreenRect.y - menuH);
+            dropdownFlippedUp = true;
+        }
+        dropdownMenuRect = new Rect(mx, my, menuW, menuH);
+
+        if (hasScroll) {
+            int logicalTrackX = dropdownLogicalW - DROPDOWN_SCROLLBAR_WIDTH;
+            int logicalTrackH = Math.max(1, dropdownLogicalH - 2);
+            int logicalThumbH = Math.max(12, logicalTrackH * visible / total);
+            int maxScroll = Math.max(1, total - visible);
+            int logicalThumbY = 1 + (logicalTrackH - logicalThumbH) * activeDropdownScroll / maxScroll;
+            dropdownScrollbarTrackRect = new Rect(
+                    mx + (int) Math.round(logicalTrackX * scale),
+                    my + (int) Math.round(scale),
+                    Math.max(2, (int) Math.round((DROPDOWN_SCROLLBAR_WIDTH - 1) * scale)),
+                    Math.max(1, (int) Math.round(logicalTrackH * scale))
+            );
+            dropdownScrollbarThumbRect = new Rect(
+                    mx + (int) Math.round(logicalTrackX * scale),
+                    my + (int) Math.round(logicalThumbY * scale),
+                    Math.max(2, (int) Math.round((DROPDOWN_SCROLLBAR_WIDTH - 1) * scale)),
+                    Math.max(4, (int) Math.round(logicalThumbH * scale))
+            );
+        } else {
+            dropdownScrollbarTrackRect = new Rect(0, 0, 0, 0);
+            dropdownScrollbarThumbRect = new Rect(0, 0, 0, 0);
+        }
+    }
+
+    private void renderActiveDropdownMenu(IRenderContext rc, ParamSlot slot, int mouseX, int mouseY) {
+        updateDropdownGeometry(rc, slot);
+        int total = activeDropdownOptions.size();
+        int visible = Math.min(DROPDOWN_MAX_VISIBLE_ROWS, total);
+        boolean hasScroll = total > DROPDOWN_MAX_VISIBLE_ROWS;
+        String currentKey = slot.getTextValue();
+        Rect mr = dropdownMenuRect;
+        float scale = Math.max(0.05f, activeDropdownScale);
+        double localMouseX = (mouseX - mr.x) / scale;
+        double localMouseY = (mouseY - mr.y) / scale;
+        int logicalTrackX = dropdownLogicalW - DROPDOWN_SCROLLBAR_WIDTH;
+
+        rc.nextLayer();
+        rc.pushMatrix();
+        rc.translate(mr.x, mr.y);
+        rc.scale(activeDropdownScale, activeDropdownScale);
+
+        rc.fillRect(1, 1, Math.max(0, dropdownLogicalW - 2), Math.max(0, dropdownLogicalH - 2), 0xFF1E2228);
+
+        int hoverOptIdx = -1;
+        int contentW = hasScroll ? logicalTrackX : dropdownLogicalW;
+        for (int row = 0; row < visible; row++) {
+            int idx = activeDropdownScroll + row;
+            if (idx < 0 || idx >= total) {
+                break;
+            }
+            InfoCatalog.Option opt = activeDropdownOptions.get(idx);
+            int ry = row * DROPDOWN_ROW_HEIGHT;
+            boolean hovering = localMouseX >= 0 && localMouseX < contentW
+                    && localMouseY >= ry && localMouseY < ry + DROPDOWN_ROW_HEIGHT;
+            if (hovering) {
+                hoverOptIdx = idx;
+                activeDropdownHighlight = idx;
+            }
+            boolean selected = opt.key.equals(currentKey);
+            int rowBg = 0;
+            int rowFg = 0xFFE2E8F0;
+            if (idx == activeDropdownHighlight && hovering) {
+                rowBg = 0xFF2B4C6F;
+                rowFg = 0xFFFFFFFF;
+            } else if (selected) {
+                rowBg = 0xFF5A5F66;
+                rowFg = 0xFFFFFFFF;
+            } else if (idx == activeDropdownHighlight) {
+                rowBg = 0xFF2B4C6F;
+                rowFg = 0xFFFFFFFF;
+            }
+            if (rowBg != 0) {
+                rc.fillRect(1, ry + (row == 0 ? 1 : 0), Math.max(0, contentW - 1),
+                        DROPDOWN_ROW_HEIGHT - (row == 0 ? 1 : 0) - (row == visible - 1 ? 1 : 0), rowBg);
+            }
+            int cx = 3;
+            if (opt.badge != InfoCatalog.BadgeKind.ENUM) {
+                UiIcons.drawTypeBadge(rc, cx, ry + (DROPDOWN_ROW_HEIGHT - 9) / 2, opt.badge, false);
+                cx += 13;
+            }
+            rc.drawText(opt.label, cx, BlockShapeRenderer.centerTextY(ry, DROPDOWN_ROW_HEIGHT, rc), rowFg, false);
+        }
+
+        if (hasScroll) {
+            int logicalTrackH = Math.max(1, dropdownLogicalH - 2);
+            int logicalThumbH = Math.max(12, logicalTrackH * visible / total);
+            int maxScroll = Math.max(1, total - visible);
+            int logicalThumbY = 1 + (logicalTrackH - logicalThumbH) * activeDropdownScroll / maxScroll;
+            rc.fillRect(logicalTrackX, 1, DROPDOWN_SCROLLBAR_WIDTH - 1, logicalTrackH, 0xFF343942);
+            boolean thumbActive = activeDropdownDraggingThumb || dropdownScrollbarThumbRect.contains(mouseX, mouseY);
+            rc.fillRect(logicalTrackX, logicalThumbY, DROPDOWN_SCROLLBAR_WIDTH - 1, logicalThumbH,
+                    thumbActive ? 0xFF8B949E : 0xFF68707C);
+        }
+
+        rc.nextLayer();
+        rc.drawBorder(0, 0, dropdownLogicalW, dropdownLogicalH, 0xFF3B424D, 1);
+        rc.popMatrix();
+
+        // Side tooltip card for highlighted option when description is present
+        int tipIdx = hoverOptIdx >= 0 ? hoverOptIdx : activeDropdownHighlight;
+        if (tipIdx >= 0 && tipIdx < total) {
+            InfoCatalog.Option tipOpt = activeDropdownOptions.get(tipIdx);
+            if (tipOpt.zhDescription != null && !tipOpt.zhDescription.isEmpty()) {
+                renderDropdownSideTooltip(rc, mr, tipOpt);
+            }
+        }
+    }
+
+    private void renderDropdownSideTooltip(IRenderContext rc, Rect menuRect, InfoCatalog.Option opt) {
+        int maxTextW = 170;
+        int fontH = Math.max(9, rc.getFontHeight());
+        List<String> lines = wrapText(rc, opt.zhDescription, maxTextW);
+        int contentW = rc.measureTextWidth(opt.label);
+        for (String line : lines) {
+            contentW = Math.max(contentW, rc.measureTextWidth(line));
+        }
+        int cardW = contentW + 16;
+        int cardH = 12 + fontH + (lines.isEmpty() ? 0 : (4 + lines.size() * (fontH + 2)));
+        int tx = menuRect.right() + 6;
+        if (tx + cardW > screenWidth - 6) {
+            tx = Math.max(6, menuRect.x - cardW - 6);
+        }
+        int ty = Math.max(6, Math.min(screenHeight - cardH - 6, menuRect.y));
+        rc.nextLayer();
+        rc.fillRect(tx + 1, ty + 1, Math.max(0, cardW - 2), Math.max(0, cardH - 2), 0xF210141A);
+        rc.nextLayer();
+        rc.drawBorder(tx, ty, cardW, cardH, 0xFF00A8E8, 1);
+        rc.drawText(opt.label, tx + 8, ty + 6, 0xFF38BDF8, true);
+        int ly = ty + 6 + fontH + 4;
+        for (String line : lines) {
+            rc.drawText(line, tx + 8, ly, 0xFFE2E8F0, false);
+            ly += fontH + 2;
+        }
+    }
+
+    private boolean handleDropdownMouseClicked(double mouseX, double mouseY, int button) {
+        if (button != 0) {
+            closeDropdown();
+            return true;
+        }
+        boolean hasScroll = activeDropdownOptions.size() > DROPDOWN_MAX_VISIBLE_ROWS;
+        if (hasScroll && dropdownScrollbarTrackRect.contains(mouseX, mouseY)) {
+            if (dropdownScrollbarThumbRect.contains(mouseX, mouseY)) {
+                activeDropdownDraggingThumb = true;
+                activeDropdownThumbDragOffsetY = (int) Math.round(mouseY) - dropdownScrollbarThumbRect.y;
+            } else {
+                int maxScroll = Math.max(0, activeDropdownOptions.size() - DROPDOWN_MAX_VISIBLE_ROWS);
+                double rel = (mouseY - dropdownScrollbarTrackRect.y) / Math.max(1.0, dropdownScrollbarTrackRect.h);
+                activeDropdownScroll = Math.max(0, Math.min(maxScroll, (int) Math.round(rel * maxScroll)));
+            }
+            return true;
+        }
+        if (dropdownMenuRect.contains(mouseX, mouseY)) {
+            double localY = (mouseY - dropdownMenuRect.y) / Math.max(0.05f, activeDropdownScale);
+            int row = (int) (localY / DROPDOWN_ROW_HEIGHT);
+            int idx = activeDropdownScroll + row;
+            if (idx >= 0 && idx < activeDropdownOptions.size()) {
+                commitDropdownSelection(activeDropdownOptions.get(idx).key);
+            }
+            return true;
+        }
+        closeDropdown();
+        return true;
+    }
+
+    private void updateDropdownScrollFromThumbDrag(double mouseY) {
+        int total = activeDropdownOptions.size();
+        int visible = Math.min(DROPDOWN_MAX_VISIBLE_ROWS, total);
+        int maxScroll = Math.max(0, total - visible);
+        if (maxScroll <= 0) {
+            activeDropdownScroll = 0;
+            return;
+        }
+        int trackH = dropdownScrollbarTrackRect.h;
+        int thumbH = dropdownScrollbarThumbRect.h;
+        int travel = Math.max(1, trackH - thumbH);
+        int targetY = (int) Math.round(mouseY) - activeDropdownThumbDragOffsetY;
+        double ratio = Math.max(0.0, Math.min(1.0, (targetY - dropdownScrollbarTrackRect.y) / (double) travel));
+        activeDropdownScroll = Math.max(0, Math.min(maxScroll, (int) Math.round(ratio * maxScroll)));
+    }
+
+    private boolean handleDropdownKeyPressed(int keyCode) {
+        int total = activeDropdownOptions.size();
+        if (keyCode == UiKeyCodes.KEY_ESCAPE) {
+            closeDropdown();
+            playSound(UiSoundEvent.BUTTON_CLICK);
+            return true;
+        }
+        if (keyCode == UiKeyCodes.KEY_UP) {
+            if (total > 0) {
+                activeDropdownHighlight = activeDropdownHighlight <= 0 ? (total - 1) : (activeDropdownHighlight - 1);
+                ensureDropdownHighlightVisible();
+            }
+            return true;
+        }
+        if (keyCode == UiKeyCodes.KEY_DOWN) {
+            if (total > 0) {
+                activeDropdownHighlight = (activeDropdownHighlight + 1) % total;
+                ensureDropdownHighlightVisible();
+            }
+            return true;
+        }
+        if (keyCode == UiKeyCodes.KEY_ENTER || keyCode == UiKeyCodes.KEY_KP_ENTER) {
+            if (activeDropdownHighlight >= 0 && activeDropdownHighlight < total) {
+                commitDropdownSelection(activeDropdownOptions.get(activeDropdownHighlight).key);
+            } else {
+                closeDropdown();
+            }
+            return true;
+        }
+        return true;
+    }
+
+    private void ensureDropdownHighlightVisible() {
+        int maxScroll = Math.max(0, activeDropdownOptions.size() - DROPDOWN_MAX_VISIBLE_ROWS);
+        if (activeDropdownHighlight < activeDropdownScroll) {
+            activeDropdownScroll = Math.max(0, activeDropdownHighlight);
+        } else if (activeDropdownHighlight >= activeDropdownScroll + DROPDOWN_MAX_VISIBLE_ROWS) {
+            activeDropdownScroll = Math.min(maxScroll, activeDropdownHighlight - DROPDOWN_MAX_VISIBLE_ROWS + 1);
+        }
+    }
+
+    private void commitDropdownSelection(String selectedKey) {
+        ParamSlot slot = findActiveDropdownSlot();
+        if (slot != null && selectedKey != null) {
+            String prev = slot.getTextValue();
+            if (!selectedKey.equals(prev)) {
+                undoRedo.pushSnapshot(document);
+                slot.setTextValue(selectedKey);
+                revalidateDocument();
+            }
+            playSound(UiSoundEvent.BUTTON_CLICK);
+        }
+        closeDropdown();
+    }
+
+    // --- Custom instruction creation wizard (函数封装.mp4) ---
+
+    public boolean isCustomWizardOpen() {
+        return customWizardMode != CustomWizardMode.NONE;
+    }
+
+    public CustomWizardMode getCustomWizardMode() {
+        return customWizardMode;
+    }
+
+    public String getCustomWizardError() {
+        return customWizardError;
+    }
+
+    public Rect getCreateCustomButtonRect() {
+        return createCustomButtonRect;
+    }
+
+    public Rect getWizBtnCancelRect() {
+        return wizBtnCancelRect;
+    }
+
+    public Rect getWizBtnConfirmRect() {
+        return wizBtnConfirmRect;
+    }
+
+    public Rect getWizBtnAddTextRect() {
+        return wizBtnAddTextRect;
+    }
+
+    public Rect getWizBtnAddParamRect() {
+        return wizBtnAddParamRect;
+    }
+
+    public void openCustomWizard() {
+        closeDropdown();
+        cancelInlineAndVarCreation();
+        closeQuickFix();
+        customWizardMode = CustomWizardMode.ENTER_NAME;
+        customWizardName = "";
+        customWizardParts.clear();
+        customWizardInput = "";
+        customWizardError = "";
+    }
+
+    public void closeCustomWizard() {
+        customWizardMode = CustomWizardMode.NONE;
+        customWizardName = "";
+        customWizardParts.clear();
+        customWizardInput = "";
+        customWizardError = "";
+    }
+
+    private void rebuildCustomWizardLayout() {
+        wizDialogRect = new Rect(0, 0, 0, 0);
+        wizBtnCancelRect = new Rect(0, 0, 0, 0);
+        wizBtnConfirmRect = new Rect(0, 0, 0, 0);
+        wizBtnAddTextRect = new Rect(0, 0, 0, 0);
+        wizBtnAddParamRect = new Rect(0, 0, 0, 0);
+        wizBtnUndoPartRect = new Rect(0, 0, 0, 0);
+        wizInputBoxRect = new Rect(0, 0, 0, 0);
+        wizPreviewRect = new Rect(0, 0, 0, 0);
+        if (!isCustomWizardOpen()) {
+            return;
+        }
+        if (customWizardMode == CustomWizardMode.BUILDER) {
+            int dw = 340;
+            int dh = 158;
+            int dx = Math.max(8, (screenWidth - dw) / 2);
+            int dy = Math.max(16, (screenHeight - dh) / 2);
+            wizDialogRect = new Rect(dx, dy, dw, dh);
+            wizPreviewRect = new Rect(dx + 14, dy + 60, dw - 28, 52);
+            int by = dy + dh - 30;
+            wizBtnCancelRect = new Rect(dx + 14, by, 64, 20);
+            wizBtnAddTextRect = new Rect(dx + 88, by, 72, 20);
+            wizBtnAddParamRect = new Rect(dx + 170, by, 72, 20);
+            wizBtnConfirmRect = new Rect(dx + 252, by, 74, 20);
+            if (customWizardParts.size() > 1) {
+                wizBtnUndoPartRect = new Rect(wizPreviewRect.right() - 48, wizPreviewRect.y + 4, 44, 15);
+            }
+        } else {
+            int dw = 264;
+            int dh = 96;
+            int dx = Math.max(8, (screenWidth - dw) / 2);
+            int dy = Math.max(16, (screenHeight - dh) / 2);
+            wizDialogRect = new Rect(dx, dy, dw, dh);
+            wizInputBoxRect = new Rect(dx + 16, dy + 30, dw - 32, 20);
+            int by = dy + dh - 28;
+            wizBtnCancelRect = new Rect(dx + 38, by, 80, 20);
+            wizBtnConfirmRect = new Rect(dx + 146, by, 80, 20);
+        }
+    }
+
+    private void renderCustomWizardDialog(IRenderContext rc, int mouseX, int mouseY) {
+        rebuildCustomWizardLayout();
+        Rect r = wizDialogRect;
+        rc.nextLayer();
+        rc.fillRect(0, 0, screenWidth, screenHeight, 0x88000000);
+        rc.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 0xF5171A21);
+        rc.nextLayer();
+        rc.drawBorder(r.x, r.y, r.w, r.h, 0xFF38BDF8, 1);
+
+        if (customWizardMode == CustomWizardMode.BUILDER) {
+            rc.drawText("创建自定义指令", r.x + 14, r.y + 12, 0xFFFFFFFF, true);
+            rc.drawText("自定义指令可封装一串可复用操作；创建后会在画布生成紫色定义块", r.x + 14, r.y + 29, 0xFF94A3B8, false);
+            rc.drawText("并在左侧「自定义」面板生成对应的可调用指令块。", r.x + 14, r.y + 42, 0xFF94A3B8, false);
+
+            // Live purple definition hat preview box
+            rc.fillRect(wizPreviewRect.x, wizPreviewRect.y, wizPreviewRect.w, wizPreviewRect.h, 0xFF10141A);
+            rc.drawBorder(wizPreviewRect.x, wizPreviewRect.y, wizPreviewRect.w, wizPreviewRect.h, 0xFF2B313C, 1);
+            EditorCustomDef previewDef = new EditorCustomDef(0, 0, customWizardName, customWizardParts);
+            BlockLayoutEngine.CustomDefLayout pl = layoutEngine.layoutCustomDefPreview(previewDef, rc);
+            int natW = pl.hatHeaderBounds.w;
+            int natH = pl.hatCapBounds.h + pl.hatHeaderBounds.h;
+            float maxW = Math.max(40, wizPreviewRect.w - 16);
+            float scale = natW > maxW ? Math.max(0.55f, maxW / natW) : 1.0f;
+            int px = wizPreviewRect.x + Math.max(6, (wizPreviewRect.w - Math.round(natW * scale)) / 2);
+            int py = wizPreviewRect.y + Math.max(6, (wizPreviewRect.h - Math.round(natH * scale)) / 2);
+            rc.pushMatrix();
+            rc.translate(px, py);
+            rc.scale(scale, scale);
+            renderCustomDefHeaderOnly(rc, pl, false);
+            rc.popMatrix();
+
+            if (wizBtnUndoPartRect.w > 0) {
+                boolean uh = wizBtnUndoPartRect.contains(mouseX, mouseY);
+                BlockShapeRenderer.drawTactileButton(rc, wizBtnUndoPartRect.x, wizBtnUndoPartRect.y,
+                        wizBtnUndoPartRect.w, wizBtnUndoPartRect.h, "撤销段",
+                        uh ? 0xFF475569 : 0xFF252A33, 0xFFE2E8F0, false, uh);
+            }
+
+            boolean ch = wizBtnCancelRect.contains(mouseX, mouseY);
+            boolean th = wizBtnAddTextRect.contains(mouseX, mouseY);
+            boolean ph = wizBtnAddParamRect.contains(mouseX, mouseY);
+            boolean okh = wizBtnConfirmRect.contains(mouseX, mouseY);
+            BlockShapeRenderer.drawTactileButton(rc, wizBtnCancelRect.x, wizBtnCancelRect.y,
+                    wizBtnCancelRect.w, wizBtnCancelRect.h, "取消",
+                    ch ? 0xFF334155 : 0xFF252A33, 0xFFE2E8F0, false, ch);
+            BlockShapeRenderer.drawTactileButton(rc, wizBtnAddTextRect.x, wizBtnAddTextRect.y,
+                    wizBtnAddTextRect.w, wizBtnAddTextRect.h, "添加文本",
+                    th ? 0xFF475569 : 0xFF2D3644, 0xFFFFFFFF, false, th);
+            BlockShapeRenderer.drawTactileButton(rc, wizBtnAddParamRect.x, wizBtnAddParamRect.y,
+                    wizBtnAddParamRect.w, wizBtnAddParamRect.h, "添加参数",
+                    ph ? 0xFFF59E0B : 0xFFD97706, 0xFFFFFFFF, false, ph);
+            BlockShapeRenderer.drawTactileButton(rc, wizBtnConfirmRect.x, wizBtnConfirmRect.y,
+                    wizBtnConfirmRect.w, wizBtnConfirmRect.h, "创建",
+                    okh ? 0xFF38BDF8 : 0xFF00A8E8, 0xFFFFFFFF, false, okh);
+        } else {
+            String title = customWizardMode == CustomWizardMode.ENTER_NAME
+                    ? "请输入自定义指令名称"
+                    : (customWizardMode == CustomWizardMode.ADD_TEXT ? "添加文本段" : "添加参数名");
+            rc.drawText(title, r.x + 16, r.y + 12, 0xFFFFFFFF, true);
+
+            Rect ib = wizInputBoxRect;
+            rc.fillRect(ib.x, ib.y, ib.w, ib.h, 0xFF0E1116);
+            rc.drawBorder(ib.x, ib.y, ib.w, ib.h, customWizardError.isEmpty() ? 0xFF38BDF8 : 0xFFF87171, 1);
+            String disp = customWizardInput + ((System.currentTimeMillis() / 500L) % 2 == 0 ? "|" : "");
+            rc.drawText(disp, ib.x + 6, BlockShapeRenderer.centerTextY(ib.y, ib.h, rc), 0xFFFFFFFF, false);
+
+            if (!customWizardError.isEmpty()) {
+                rc.drawText(customWizardError, r.x + 16, ib.bottom() + 4, 0xFFF87171, false);
+            }
+
+            boolean ch = wizBtnCancelRect.contains(mouseX, mouseY);
+            boolean okh = wizBtnConfirmRect.contains(mouseX, mouseY);
+            BlockShapeRenderer.drawTactileButton(rc, wizBtnCancelRect.x, wizBtnCancelRect.y,
+                    wizBtnCancelRect.w, wizBtnCancelRect.h, "取消",
+                    ch ? 0xFF334155 : 0xFF252A33, 0xFFE2E8F0, false, ch);
+            BlockShapeRenderer.drawTactileButton(rc, wizBtnConfirmRect.x, wizBtnConfirmRect.y,
+                    wizBtnConfirmRect.w, wizBtnConfirmRect.h, "确定",
+                    okh ? 0xFF38BDF8 : 0xFF00A8E8, 0xFFFFFFFF, false, okh);
+        }
+    }
+
+    private boolean handleCustomWizardMouseClicked(double mouseX, double mouseY, int button) {
+        if (button != 0) {
+            return true;
+        }
+        rebuildCustomWizardLayout();
+        if (customWizardMode == CustomWizardMode.BUILDER) {
+            if (wizBtnCancelRect.contains(mouseX, mouseY)) {
+                playSound(UiSoundEvent.BUTTON_CLICK);
+                closeCustomWizard();
+            } else if (wizBtnAddTextRect.contains(mouseX, mouseY)) {
+                playSound(UiSoundEvent.BUTTON_CLICK);
+                customWizardMode = CustomWizardMode.ADD_TEXT;
+                customWizardInput = "";
+                customWizardError = "";
+            } else if (wizBtnAddParamRect.contains(mouseX, mouseY)) {
+                playSound(UiSoundEvent.BUTTON_CLICK);
+                customWizardMode = CustomWizardMode.ADD_PARAM;
+                customWizardInput = "";
+                customWizardError = "";
+            } else if (wizBtnUndoPartRect.w > 0 && wizBtnUndoPartRect.contains(mouseX, mouseY)) {
+                playSound(UiSoundEvent.BUTTON_CLICK);
+                if (customWizardParts.size() > 1) {
+                    customWizardParts.remove(customWizardParts.size() - 1);
+                }
+            } else if (wizBtnConfirmRect.contains(mouseX, mouseY)) {
+                commitCustomWizardCreate();
+            }
+        } else {
+            if (wizBtnCancelRect.contains(mouseX, mouseY)) {
+                playSound(UiSoundEvent.BUTTON_CLICK);
+                if (customWizardMode == CustomWizardMode.ENTER_NAME) {
+                    closeCustomWizard();
+                } else {
+                    customWizardMode = CustomWizardMode.BUILDER;
+                    customWizardError = "";
+                }
+            } else if (wizBtnConfirmRect.contains(mouseX, mouseY)) {
+                commitCustomWizardInput();
+            }
+        }
+        return true;
+    }
+
+    private boolean handleCustomWizardKeyPressed(int keyCode) {
+        if (keyCode == UiKeyCodes.KEY_ESCAPE) {
+            playSound(UiSoundEvent.BUTTON_CLICK);
+            if (customWizardMode == CustomWizardMode.ADD_TEXT || customWizardMode == CustomWizardMode.ADD_PARAM) {
+                customWizardMode = CustomWizardMode.BUILDER;
+                customWizardError = "";
+            } else {
+                closeCustomWizard();
+            }
+            return true;
+        }
+        if (customWizardMode == CustomWizardMode.BUILDER) {
+            if (keyCode == UiKeyCodes.KEY_ENTER) {
+                commitCustomWizardCreate();
+            }
+            return true;
+        }
+        if (keyCode == UiKeyCodes.KEY_BACKSPACE) {
+            if (!customWizardInput.isEmpty()) {
+                customWizardInput = customWizardInput.substring(0, customWizardInput.length() - 1);
+                customWizardError = "";
+            }
+            return true;
+        }
+        if (keyCode == UiKeyCodes.KEY_ENTER) {
+            commitCustomWizardInput();
+            return true;
+        }
+        return true;
+    }
+
+    private boolean handleCustomWizardCharTyped(char ch) {
+        if (customWizardMode == CustomWizardMode.BUILDER) {
+            return true;
+        }
+        if (ch >= 32 && ch != 127) {
+            customWizardInput = customWizardInput + ch;
+            customWizardError = "";
+        }
+        return true;
+    }
+
+    private void commitCustomWizardInput() {
+        String trimmed = customWizardInput.trim();
+        if (customWizardMode == CustomWizardMode.ENTER_NAME) {
+            if (trimmed.isEmpty()) {
+                customWizardError = "名称不能为空";
+                playSound(UiSoundEvent.ERROR_BEEP);
+                return;
+            }
+            if (document != null && document.findCustomBlockDef(trimmed) != null) {
+                customWizardError = "该自定义指令名称已存在";
+                playSound(UiSoundEvent.ERROR_BEEP);
+                return;
+            }
+            customWizardName = trimmed;
+            customWizardParts.clear();
+            customWizardParts.add(CustomBlockPart.text(trimmed));
+            customWizardMode = CustomWizardMode.BUILDER;
+            customWizardInput = "";
+            customWizardError = "";
+            playSound(UiSoundEvent.BUTTON_CLICK);
+        } else if (customWizardMode == CustomWizardMode.ADD_TEXT) {
+            if (trimmed.isEmpty()) {
+                customWizardError = "文本不能为空";
+                playSound(UiSoundEvent.ERROR_BEEP);
+                return;
+            }
+            customWizardParts.add(CustomBlockPart.text(trimmed));
+            customWizardMode = CustomWizardMode.BUILDER;
+            customWizardInput = "";
+            customWizardError = "";
+            playSound(UiSoundEvent.BUTTON_CLICK);
+        } else if (customWizardMode == CustomWizardMode.ADD_PARAM) {
+            String paramName = trimmed.replace(' ', '_');
+            if (paramName.isEmpty()) {
+                customWizardError = "参数名不能为空";
+                playSound(UiSoundEvent.ERROR_BEEP);
+                return;
+            }
+            for (CustomBlockPart part : customWizardParts) {
+                if (part.getKind() == CustomBlockPart.Kind.PARAM && paramName.equals(part.getText())) {
+                    customWizardError = "参数名 '" + paramName + "' 已被使用";
+                    playSound(UiSoundEvent.ERROR_BEEP);
+                    return;
+                }
+            }
+            customWizardParts.add(CustomBlockPart.param(paramName));
+            customWizardMode = CustomWizardMode.BUILDER;
+            customWizardInput = "";
+            customWizardError = "";
+            playSound(UiSoundEvent.BUTTON_CLICK);
+        }
+    }
+
+    private void commitCustomWizardCreate() {
+        if (document == null || customWizardName.isEmpty()) {
+            closeCustomWizard();
+            return;
+        }
+        undoRedo.pushSnapshot(document);
+        int canvasW = Math.max(200, screenWidth - getCanvasLeft());
+        double wx = viewport.screenToWorldX(getCanvasLeft() + canvasW * 0.45, getCanvasLeft());
+        double wy = viewport.screenToWorldY(screenHeight * 0.45, 0);
+        EditorCustomDef newDef = new EditorCustomDef(wx, wy, customWizardName, customWizardParts);
+        document.getCustomDefs().add(newDef);
+        clearSelection();
+        selectedCustomDef = newDef;
+        refreshCustomPalette();
+        revalidateDocument();
+        playSound(UiSoundEvent.CREATE_ITEM);
+        setStatus("已创建自定义指令: " + customWizardName, 0xFF4ADE80);
+        closeCustomWizard();
+    }
+
+    // --- Custom instruction cascade deletion & confirmation modal ---
+
+    public boolean isCustomDeleteConfirmOpen() {
+        return pendingDeleteCustomDef != null;
+    }
+
+    public int getPendingDeleteCustomDefUsages() {
+        return pendingDeleteCustomDefUsages;
+    }
+
+    public Rect getCustomDeleteConfirmRect() {
+        return customDeleteConfirmRect;
+    }
+
+    public Rect getCustomDeleteCancelRect() {
+        return customDeleteCancelRect;
+    }
+
+    private void clearCustomDeleteConfirm() {
+        pendingDeleteCustomDef = null;
+        pendingDeleteCustomDefUsages = 0;
+        pendingDeleteCustomDefSnapshotPushed = false;
+    }
+
+    private int countCustomCallUsages(String customName) {
+        if (document == null || customName == null || customName.isEmpty()) {
+            return 0;
+        }
+        int total = 0;
+        for (EditorThread t : document.getThreads()) {
+            total += countCustomCallUsagesInList(t.getBody(), customName);
+        }
+        for (EditorCustomDef def : document.getCustomDefs()) {
+            total += countCustomCallUsagesInList(def.getBody(), customName);
+        }
+        for (FloatingStack fs : document.getFloatingStacks()) {
+            total += countCustomCallUsagesInList(fs.getBlocks(), customName);
+        }
+        return total;
+    }
+
+    private static int countCustomCallUsagesInList(List<EditorBlock> list, String customName) {
+        if (list == null || list.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (EditorBlock b : list) {
+            if (b.getOp() == BlockOp.CALL_CUSTOM && customName.equals(b.getCustomBlockName())) {
+                count++;
+            }
+            if (b.isCBlock()) {
+                count += countCustomCallUsagesInList(b.getDoBlocks(), customName);
+                count += countCustomCallUsagesInList(b.getElseBlocks(), customName);
+            }
+        }
+        return count;
+    }
+
+    private int removeCustomCallUsages(String customName) {
+        if (document == null || customName == null || customName.isEmpty()) {
+            return 0;
+        }
+        int removed = 0;
+        for (EditorThread t : document.getThreads()) {
+            removed += removeCustomCallUsagesInList(t.getBody(), customName);
+        }
+        for (EditorCustomDef def : document.getCustomDefs()) {
+            removed += removeCustomCallUsagesInList(def.getBody(), customName);
+        }
+        for (FloatingStack fs : document.getFloatingStacks()) {
+            removed += removeCustomCallUsagesInList(fs.getBlocks(), customName);
+        }
+        pruneEmptyFloatingStacks();
+        return removed;
+    }
+
+    private static int removeCustomCallUsagesInList(List<EditorBlock> list, String customName) {
+        if (list == null || list.isEmpty()) {
+            return 0;
+        }
+        int removed = 0;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            EditorBlock b = list.get(i);
+            if (b.isCBlock()) {
+                removed += removeCustomCallUsagesInList(b.getDoBlocks(), customName);
+                removed += removeCustomCallUsagesInList(b.getElseBlocks(), customName);
+            }
+            if (b.getOp() == BlockOp.CALL_CUSTOM && customName.equals(b.getCustomBlockName())) {
+                list.remove(i);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    private void requestDeleteCustomDef(EditorCustomDef def, boolean snapshotAlreadyPushed, boolean restorePosOnCancel) {
+        if (def == null || document == null) {
+            return;
+        }
+        int usages = countCustomCallUsages(def.getName());
+        if (usages <= 0) {
+            executeDeleteCustomDef(def, 0, snapshotAlreadyPushed);
+            return;
+        }
+        if (restorePosOnCancel) {
+            def.setX(customDefOriginX);
+            def.setY(customDefOriginY);
+        }
+        closeDropdown();
+        cancelInlineAndVarCreation();
+        closeQuickFix();
+        pendingDeleteCustomDef = def;
+        pendingDeleteCustomDefUsages = usages;
+        pendingDeleteCustomDefSnapshotPushed = snapshotAlreadyPushed;
+        playSound(UiSoundEvent.BUTTON_CLICK);
+    }
+
+    private void executeDeleteCustomDef(EditorCustomDef def, int knownUsages, boolean snapshotAlreadyPushed) {
+        if (def == null || document == null) {
+            return;
+        }
+        if (!snapshotAlreadyPushed) {
+            undoRedo.pushSnapshot(document);
+        }
+        String name = def.getName();
+        document.getCustomDefs().remove(def);
+        document.getCustomBlocks().removeIf(cb -> name.equals(cb.getName()));
+        int removedCalls = removeCustomCallUsages(name);
+        clearCustomDeleteConfirm();
+        clearSelection();
+        refreshCustomPalette();
+        revalidateDocument();
+        playSound(UiSoundEvent.DELETE_BLOCK);
+        if (removedCalls > 0) {
+            setStatus("已删除自定义指令及 " + removedCalls + " 处调用", 0xFFFACC15);
+        } else {
+            setStatus("已删除自定义指令: " + name, 0xFFFACC15);
+        }
+    }
+
+    private void rebuildCustomDeleteDialogLayout() {
+        customDeleteDialogRect = new Rect(0, 0, 0, 0);
+        customDeleteConfirmRect = new Rect(0, 0, 0, 0);
+        customDeleteCancelRect = new Rect(0, 0, 0, 0);
+        if (!isCustomDeleteConfirmOpen()) {
+            return;
+        }
+        int dw = 276;
+        int dh = 98;
+        int dx = Math.max(8, (screenWidth - dw) / 2);
+        int dy = Math.max(16, (screenHeight - dh) / 2);
+        customDeleteDialogRect = new Rect(dx, dy, dw, dh);
+        int by = dy + dh - 28;
+        customDeleteCancelRect = new Rect(dx + 46, by, 84, 20);
+        customDeleteConfirmRect = new Rect(dx + 146, by, 84, 20);
+    }
+
+    private void renderCustomDeleteConfirmDialog(IRenderContext rc, int mouseX, int mouseY) {
+        rebuildCustomDeleteDialogLayout();
+        Rect r = customDeleteDialogRect;
+        rc.nextLayer();
+        rc.fillRect(0, 0, screenWidth, screenHeight, 0x88000000);
+        rc.fillRect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 0xF5171A21);
+        rc.nextLayer();
+        rc.drawBorder(r.x, r.y, r.w, r.h, 0xFF38BDF8, 1);
+
+        String name = pendingDeleteCustomDef != null ? pendingDeleteCustomDef.getName() : "";
+        rc.drawText("确认删除自定义指令？", r.x + 14, r.y + 12, 0xFFFFFFFF, true);
+        rc.drawText("「" + name + "」在画布中已有 " + pendingDeleteCustomDefUsages + " 处调用", r.x + 14, r.y + 32, 0xFFE2E8F0, false);
+        rc.drawText("确认后将同时删除定义与全部调用指令。", r.x + 14, r.y + 46, 0xFF94A3B8, false);
+
+        boolean ch = customDeleteCancelRect.contains(mouseX, mouseY);
+        boolean okh = customDeleteConfirmRect.contains(mouseX, mouseY);
+        BlockShapeRenderer.drawTactileButton(rc, customDeleteCancelRect.x, customDeleteCancelRect.y,
+                customDeleteCancelRect.w, customDeleteCancelRect.h, "取消",
+                ch ? 0xFF334155 : 0xFF252A33, 0xFFE2E8F0, false, ch);
+        BlockShapeRenderer.drawTactileButton(rc, customDeleteConfirmRect.x, customDeleteConfirmRect.y,
+                customDeleteConfirmRect.w, customDeleteConfirmRect.h, "确认删除",
+                okh ? 0xFFDC2626 : 0xFF991B1B, 0xFFFFFFFF, false, okh);
+    }
+
+    private boolean handleCustomDeleteConfirmMouseClicked(double mouseX, double mouseY, int button) {
+        if (button != 0) {
+            return true;
+        }
+        rebuildCustomDeleteDialogLayout();
+        if (customDeleteConfirmRect.contains(mouseX, mouseY)) {
+            executeDeleteCustomDef(pendingDeleteCustomDef, pendingDeleteCustomDefUsages, pendingDeleteCustomDefSnapshotPushed);
+        } else if (customDeleteCancelRect.contains(mouseX, mouseY)) {
+            clearCustomDeleteConfirm();
+            playSound(UiSoundEvent.BUTTON_CLICK);
+        }
+        return true;
+    }
+
+    private boolean handleCustomDeleteConfirmKeyPressed(int keyCode) {
+        if (keyCode == UiKeyCodes.KEY_ESCAPE) {
+            clearCustomDeleteConfirm();
+            playSound(UiSoundEvent.BUTTON_CLICK);
+        } else if (keyCode == UiKeyCodes.KEY_ENTER) {
+            executeDeleteCustomDef(pendingDeleteCustomDef, pendingDeleteCustomDefUsages, pendingDeleteCustomDefSnapshotPushed);
+        }
+        return true;
     }
 }

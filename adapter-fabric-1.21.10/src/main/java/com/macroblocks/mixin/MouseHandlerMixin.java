@@ -1,6 +1,7 @@
 package com.macroblocks.mixin;
 
 import com.macroblocks.client.camera.SmoothCameraController;
+import com.macroblocks.client.input.RawInputController;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import org.spongepowered.asm.mixin.Final;
@@ -22,12 +23,22 @@ public abstract class MouseHandlerMixin {
     @Shadow
     private double accumulatedDY;
 
-    @Inject(method = "turnPlayer", at = @At("HEAD"))
+    @Inject(method = "turnPlayer", at = @At("HEAD"), cancellable = true)
     private void macroblocks$detectPlayerMouseMove(double movementTime, CallbackInfo ci) {
+        if (RawInputController.isSyntheticInput()) {
+            return;
+        }
+        SmoothCameraController cam = SmoothCameraController.getInstance();
+        if (minecraft.player != null && minecraft.screen == null && cam.shouldSuppressPlayerMouse()) {
+            this.accumulatedDX = 0.0;
+            this.accumulatedDY = 0.0;
+            ci.cancel();
+            return;
+        }
         if (minecraft.player != null
                 && minecraft.screen == null
                 && Math.hypot(accumulatedDX, accumulatedDY) > SmoothCameraController.MOUSE_DEADZONE) {
-            SmoothCameraController.getInstance().onPlayerMouseMoved();
+            cam.onPlayerMouseMoved();
         }
     }
 }

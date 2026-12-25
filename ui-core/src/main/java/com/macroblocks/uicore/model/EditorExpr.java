@@ -3,6 +3,10 @@ package com.macroblocks.uicore.model;
 import com.macroblocks.core.bridge.LogicalKey;
 import com.macroblocks.core.ir.ExprNode;
 import com.macroblocks.core.ir.ExprOp;
+import com.macroblocks.core.ir.InfoCatalog;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Mutable expression node used inside the visual block editor.
@@ -14,6 +18,7 @@ public final class EditorExpr {
     private String stringValue;
     private String name;
     private LogicalKey logicalKey;
+    private String keyCombo;
     private EditorExpr left;
     private EditorExpr right;
     private EditorExpr xExpr;
@@ -22,6 +27,10 @@ public final class EditorExpr {
     private EditorExpr indexExpr;
     private EditorExpr itemIdExpr;
     private EditorExpr maxDistanceExpr;
+    private String infoProp;
+    private String infoTarget;
+    private final List<EditorExpr> parts = new ArrayList<EditorExpr>();
+    private boolean localLoopVar;
 
     public EditorExpr(ExprOp op) {
         this.op = op == null ? ExprOp.CONST_NUMBER : op;
@@ -61,6 +70,7 @@ public final class EditorExpr {
         e.stringValue = node.getStringValue();
         e.name = node.getName();
         e.logicalKey = node.getLogicalKey();
+        e.keyCombo = node.getKeyCombo();
         e.left = node.getLeft() != null ? fromExprNode(node.getLeft()) : null;
         e.right = node.getRight() != null ? fromExprNode(node.getRight()) : null;
         e.xExpr = node.getXExpr() != null ? fromExprNode(node.getXExpr()) : null;
@@ -69,6 +79,18 @@ public final class EditorExpr {
         e.indexExpr = node.getIndexExpr() != null ? fromExprNode(node.getIndexExpr()) : null;
         e.itemIdExpr = node.getItemIdExpr() != null ? fromExprNode(node.getItemIdExpr()) : null;
         e.maxDistanceExpr = node.getMaxDistanceExpr() != null ? fromExprNode(node.getMaxDistanceExpr()) : null;
+        e.infoProp = node.getInfoProp();
+        e.infoTarget = node.getInfoTarget();
+        if (node.getOp() == ExprOp.CONCAT) {
+            if (!node.getParts().isEmpty()) {
+                for (ExprNode p : node.getParts()) {
+                    e.parts.add(p != null ? fromExprNode(p) : string(""));
+                }
+            } else {
+                e.parts.add(node.getLeft() != null ? fromExprNode(node.getLeft()) : string(""));
+                e.parts.add(node.getRight() != null ? fromExprNode(node.getRight()) : string(""));
+            }
+        }
         return e;
     }
 
@@ -78,7 +100,8 @@ public final class EditorExpr {
                 .booleanValue(booleanValue)
                 .stringValue(stringValue)
                 .name(name)
-                .logicalKey(logicalKey);
+                .logicalKey(logicalKey)
+                .keyCombo(keyCombo);
         if (left != null) b.left(left.toExprNode());
         if (right != null) b.right(right.toExprNode());
         if (xExpr != null) b.xExpr(xExpr.toExprNode());
@@ -87,6 +110,26 @@ public final class EditorExpr {
         if (indexExpr != null) b.indexExpr(indexExpr.toExprNode());
         if (itemIdExpr != null) b.itemIdExpr(itemIdExpr.toExprNode());
         if (maxDistanceExpr != null) b.maxDistanceExpr(maxDistanceExpr.toExprNode());
+        if (infoProp != null) b.infoProp(infoProp);
+        if (infoTarget != null) b.infoTarget(infoTarget);
+        if (op == ExprOp.CONCAT) {
+            List<ExprNode> partNodes = new ArrayList<ExprNode>();
+            if (!parts.isEmpty()) {
+                for (EditorExpr p : parts) {
+                    partNodes.add(p == null
+                            ? ExprNode.builder(ExprOp.CONST_STRING).stringValue("").build()
+                            : p.toExprNode());
+                }
+            } else {
+                partNodes.add(left == null
+                        ? ExprNode.builder(ExprOp.CONST_STRING).stringValue("").build()
+                        : left.toExprNode());
+                partNodes.add(right == null
+                        ? ExprNode.builder(ExprOp.CONST_STRING).stringValue("").build()
+                        : right.toExprNode());
+            }
+            b.parts(partNodes);
+        }
         return b.build();
     }
 
@@ -97,6 +140,7 @@ public final class EditorExpr {
         copy.stringValue = stringValue;
         copy.name = name;
         copy.logicalKey = logicalKey;
+        copy.keyCombo = keyCombo;
         copy.left = left != null ? left.deepCopy() : null;
         copy.right = right != null ? right.deepCopy() : null;
         copy.xExpr = xExpr != null ? xExpr.deepCopy() : null;
@@ -105,6 +149,12 @@ public final class EditorExpr {
         copy.indexExpr = indexExpr != null ? indexExpr.deepCopy() : null;
         copy.itemIdExpr = itemIdExpr != null ? itemIdExpr.deepCopy() : null;
         copy.maxDistanceExpr = maxDistanceExpr != null ? maxDistanceExpr.deepCopy() : null;
+        copy.infoProp = infoProp;
+        copy.infoTarget = infoTarget;
+        copy.localLoopVar = localLoopVar;
+        for (EditorExpr p : parts) {
+            copy.parts.add(p != null ? p.deepCopy() : null);
+        }
         return copy;
     }
 
@@ -121,6 +171,8 @@ public final class EditorExpr {
                 return "\"" + (stringValue == null ? "" : stringValue) + "\"";
             case CONST_VEC3:
                 return "vec3(" + safeLabel(xExpr) + ", " + safeLabel(yExpr) + ", " + safeLabel(zExpr) + ")";
+            case CONCAT:
+                return "text(...)";
             case GET_VAR:
                 return name == null ? "var" : name;
             case LIST_GET:
@@ -139,6 +191,24 @@ public final class EditorExpr {
                 return "(" + safeLabel(left) + " % " + safeLabel(right) + ")";
             case POW:
                 return "(" + safeLabel(left) + " ^ " + safeLabel(right) + ")";
+            case MIN:
+                return "min(" + safeLabel(left) + ", " + safeLabel(right) + ")";
+            case MAX:
+                return "max(" + safeLabel(left) + ", " + safeLabel(right) + ")";
+            case RANDOM_RANGE:
+                return "random(" + safeLabel(left) + ".." + safeLabel(right) + ")";
+            case MATH_UNARY: {
+                String p = (infoProp == null || infoProp.isEmpty()) ? "abs" : infoProp.toLowerCase();
+                return p + "(" + safeLabel(left) + ")";
+            }
+            case VEC3_UNARY: {
+                String p = (infoProp == null || infoProp.isEmpty()) ? "length" : infoProp.toLowerCase();
+                return p + "(" + safeLabel(left) + ")";
+            }
+            case VEC3_BINARY: {
+                String p = (infoProp == null || infoProp.isEmpty()) ? "dot" : infoProp.toLowerCase();
+                return "(" + safeLabel(left) + " " + p + " " + safeLabel(right) + ")";
+            }
             case LT:
                 return "(" + safeLabel(left) + " < " + safeLabel(right) + ")";
             case LTE:
@@ -176,11 +246,16 @@ public final class EditorExpr {
             case GET_TARGETED_BLOCK:
                 return "targetBlock(" + safeLabel(maxDistanceExpr) + ")";
             case IS_KEY_DOWN:
-                return "keyDown(" + (logicalKey == null ? "FORWARD" : logicalKey.name()) + ")";
+                if (keyCombo != null && !keyCombo.trim().isEmpty()) {
+                    return "keyDown(" + keyCombo + ")";
+                }
+                return "keyDown(" + (logicalKey == null ? "W" : logicalKey.name()) + ")";
             case IS_GUI_OPEN:
                 return "guiOpen";
             case IS_WINDOW_FOCUSED:
                 return "focused";
+            case INFO_BARITONE_RUNNING:
+                return "baritone 运行中";
             default:
                 return op.name();
         }
@@ -206,20 +281,24 @@ public final class EditorExpr {
             case IS_KEY_DOWN:
             case IS_GUI_OPEN:
             case IS_WINDOW_FOCUSED:
+            case INFO_BARITONE_RUNNING:
                 return true;
             default:
-                return false;
+                return InfoCatalog.isBooleanInfoOp(op);
         }
     }
 
     public int getCategoryColor() {
+        if (InfoCatalog.isAggregatedInfoOp(op)) {
+            return 0xFF3A6D8C;
+        }
         switch (op) {
             case CONST_NUMBER:
             case CONST_BOOL:
             case CONST_STRING:
                 return 0xFF1A1E24;
             case GET_VAR:
-                return 0xFF3E8E46;
+                return localLoopVar ? 0xFFD97706 : 0xFF3E8E46;
             case LIST_LENGTH:
             case LIST_GET:
                 return 0xFF6B5B95;
@@ -234,6 +313,7 @@ public final class EditorExpr {
             case IS_KEY_DOWN:
             case IS_GUI_OPEN:
             case IS_WINDOW_FOCUSED:
+            case INFO_BARITONE_RUNNING:
                 return 0xFF3A6D8C;
             default:
                 return 0xFF1B8EA3;
@@ -241,6 +321,21 @@ public final class EditorExpr {
     }
 
     public String getTypeBadge() {
+        if (InfoCatalog.isAggregatedInfoOp(op)) {
+            if (op == ExprOp.INFO_HAS_EFFECT) {
+                return "◇";
+            }
+            InfoCatalog.Option opt = InfoCatalog.findOption(InfoCatalog.getPrimaryOptions(op), infoProp);
+            if (opt != null) {
+                switch (opt.badge) {
+                    case VEC3: return "↗";
+                    case BOOLEAN: return "◇";
+                    case STRING: return "Aa";
+                    case LIST: return "≡";
+                    default: return "#";
+                }
+            }
+        }
         if (isBooleanExpr()) {
             return "?";
         }
@@ -310,6 +405,14 @@ public final class EditorExpr {
         this.logicalKey = logicalKey;
     }
 
+    public String getKeyCombo() {
+        return keyCombo;
+    }
+
+    public void setKeyCombo(String keyCombo) {
+        this.keyCombo = keyCombo;
+    }
+
     public EditorExpr getLeft() {
         return left;
     }
@@ -372,5 +475,33 @@ public final class EditorExpr {
 
     public void setMaxDistanceExpr(EditorExpr maxDistanceExpr) {
         this.maxDistanceExpr = maxDistanceExpr;
+    }
+
+    public String getInfoProp() {
+        return infoProp;
+    }
+
+    public void setInfoProp(String infoProp) {
+        this.infoProp = infoProp;
+    }
+
+    public String getInfoTarget() {
+        return infoTarget;
+    }
+
+    public void setInfoTarget(String infoTarget) {
+        this.infoTarget = infoTarget;
+    }
+
+    public List<EditorExpr> getParts() {
+        return parts;
+    }
+
+    public boolean isLocalLoopVar() {
+        return localLoopVar;
+    }
+
+    public void setLocalLoopVar(boolean localLoopVar) {
+        this.localLoopVar = localLoopVar;
     }
 }

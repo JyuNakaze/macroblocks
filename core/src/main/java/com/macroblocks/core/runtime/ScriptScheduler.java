@@ -71,6 +71,7 @@ public final class ScriptScheduler {
         previousConditionStates.clear();
         pendingBroadcasts.clear();
         inputArbitrator.releaseAll(bridge);
+        bridge.clearHudDisplays();
         this.script = newScript;
         if (newScript == null) {
             this.variableStore = new VariableStore(null);
@@ -89,15 +90,132 @@ public final class ScriptScheduler {
     }
 
     public void onHotkeyPressed(String hotkey) {
-        if (script == null || hotkey == null) {
+        onHotkeyPressed(hotkey, hotkey);
+    }
+
+    public void onHotkeyPressed(String legacyKeyName, String pressedToken) {
+        if (script == null || (legacyKeyName == null && pressedToken == null)) {
             return;
         }
         for (ThreadDef def : script.getThreads()) {
             if (def.getOnStart().getTriggerType() == TriggerType.HOTKEY
-                    && hotkey.equals(def.getOnStart().getHotkey())) {
+                    && matchesHotkey(def.getOnStart().getHotkey(), legacyKeyName, pressedToken)) {
                 triggerThread(def);
             }
         }
+    }
+
+    private boolean matchesHotkey(String configured, String legacyKeyName, String pressedToken) {
+        if (configured == null) {
+            return false;
+        }
+        String trimmed = configured.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        if (trimmed.contains("+")) {
+            if (pressedToken == null || pressedToken.isEmpty()) {
+                return false;
+            }
+            String[] parts = trimmed.split("\\+");
+            boolean containsPressed = false;
+            int validCount = 0;
+            for (String rawPart : parts) {
+                String tok = normalizeLegacyMcKey(rawPart.trim());
+                if (tok.isEmpty()) {
+                    continue;
+                }
+                validCount++;
+                if (tok.equalsIgnoreCase(pressedToken)) {
+                    containsPressed = true;
+                } else if (!bridge.isPhysicalKeyComboDown(tok)) {
+                    return false;
+                }
+            }
+            return validCount > 0 && containsPressed;
+        }
+        if (legacyKeyName != null && trimmed.equalsIgnoreCase(legacyKeyName)) {
+            return true;
+        }
+        if (pressedToken != null && !pressedToken.isEmpty()) {
+            if (trimmed.equalsIgnoreCase(pressedToken)) {
+                return true;
+            }
+            return normalizeLegacyMcKey(trimmed).equalsIgnoreCase(pressedToken);
+        }
+        return false;
+    }
+
+    public static String normalizeLegacyMcKey(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String t = raw.trim();
+        if (!t.regionMatches(true, 0, "key.keyboard.", 0, "key.keyboard.".length())) {
+            return t;
+        }
+        String suffix = t.substring("key.keyboard.".length()).toLowerCase(java.util.Locale.ROOT);
+        if (suffix.length() == 1) {
+            char c = suffix.charAt(0);
+            if (c >= 'a' && c <= 'z') {
+                return String.valueOf(Character.toUpperCase(c));
+            }
+            if (c >= '0' && c <= '9') {
+                return String.valueOf(c);
+            }
+        }
+        if (suffix.startsWith("f") && suffix.length() <= 3) {
+            try {
+                int f = Integer.parseInt(suffix.substring(1));
+                if (f >= 1 && f <= 25) {
+                    return "F" + f;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (suffix.startsWith("keypad.") && suffix.length() == 8) {
+            char d = suffix.charAt(7);
+            if (d >= '0' && d <= '9') {
+                return "NUM" + d;
+            }
+        }
+        if ("space".equals(suffix)) return "SPACE";
+        if ("escape".equals(suffix)) return "ESC";
+        if ("enter".equals(suffix)) return "ENTER";
+        if ("keypad.enter".equals(suffix)) return "NUM_ENTER";
+        if ("tab".equals(suffix)) return "TAB";
+        if ("backspace".equals(suffix)) return "BACKSPACE";
+        if ("insert".equals(suffix)) return "INSERT";
+        if ("delete".equals(suffix)) return "DELETE";
+        if ("right".equals(suffix)) return "RIGHT";
+        if ("left".equals(suffix)) return "LEFT";
+        if ("down".equals(suffix)) return "DOWN";
+        if ("up".equals(suffix)) return "UP";
+        if ("page.up".equals(suffix)) return "PGUP";
+        if ("page.down".equals(suffix)) return "PGDN";
+        if ("home".equals(suffix)) return "HOME";
+        if ("end".equals(suffix)) return "END";
+        if ("caps.lock".equals(suffix)) return "CAPS";
+        if ("left.shift".equals(suffix)) return "LSHIFT";
+        if ("right.shift".equals(suffix)) return "RSHIFT";
+        if ("left.control".equals(suffix)) return "LCTRL";
+        if ("right.control".equals(suffix)) return "RCTRL";
+        if ("left.alt".equals(suffix)) return "LALT";
+        if ("right.alt".equals(suffix)) return "RALT";
+        if ("left.win".equals(suffix) || "left.super".equals(suffix)) return "LSUPER";
+        if ("right.win".equals(suffix) || "right.super".equals(suffix)) return "RSUPER";
+        if ("apostrophe".equals(suffix)) return "'";
+        if ("comma".equals(suffix)) return ",";
+        if ("minus".equals(suffix)) return "-";
+        if ("period".equals(suffix)) return ".";
+        if ("slash".equals(suffix)) return "/";
+        if ("semicolon".equals(suffix)) return ";";
+        if ("equal".equals(suffix)) return "=";
+        if ("left.bracket".equals(suffix)) return "[";
+        if ("backslash".equals(suffix)) return "\\";
+        if ("right.bracket".equals(suffix)) return "]";
+        if ("grave.accent".equals(suffix)) return "`";
+        return t;
     }
 
     public void broadcastMessage(String message) {
@@ -116,6 +234,8 @@ public final class ScriptScheduler {
         threads.clear();
         pendingBroadcasts.clear();
         inputArbitrator.releaseAll(bridge);
+        bridge.stopBreakingBlock();
+        bridge.clearHudDisplays();
         bridge.showClientLog("Emergency Kill Switch activated: all threads stopped.", LogLevel.WARN);
     }
 
@@ -124,6 +244,8 @@ public final class ScriptScheduler {
             threads.clear();
             pendingBroadcasts.clear();
             inputArbitrator.releaseAll(bridge);
+            bridge.stopBreakingBlock();
+            bridge.clearHudDisplays();
         }
     }
 
@@ -246,15 +368,21 @@ public final class ScriptScheduler {
             }
         }
 
-        // Remove cleanly STOPPED threads; retain ERROR threads in snapshots for HUD visibility.
+        // Remove cleanly STOPPED threads; keep persistent held keys if the thread exited naturally.
         Iterator<CoroutineThread> cleanupIt = threads.iterator();
         while (cleanupIt.hasNext()) {
-            if (cleanupIt.next().getState() == ThreadState.STOPPED) {
+            CoroutineThread t = cleanupIt.next();
+            if (t.getState() == ThreadState.STOPPED) {
+                if (t.isStoppedExplicitly()) {
+                    inputArbitrator.releaseThreadPersistentKeys(t.getThreadDef().getId());
+                }
                 cleanupIt.remove();
+            } else if (t.getState() == ThreadState.ERROR) {
+                inputArbitrator.releaseThreadPersistentKeys(t.getThreadDef().getId());
             }
         }
 
-        inputArbitrator.commitTick(bridge, suppressWorldInputs);
+        inputArbitrator.commitTick(bridge, suppressWorldInputs, lifecycleConfig.getInputArbitrationPolicy());
         long duration = nanoClock.getAsLong() - tickStartNanos;
         return buildMetrics(ctx.tickGasUsed, duration, ctx.hitGasLimit, ctx.hitTimeLimit, false);
     }
@@ -307,12 +435,14 @@ public final class ScriptScheduler {
                 case TOGGLE:
                     for (CoroutineThread t : existing) {
                         t.stop();
+                        inputArbitrator.releaseThreadPersistentKeys(t.getThreadDef().getId());
                     }
                     threads.removeAll(existing);
                     return;
                 case RESTART:
                     for (CoroutineThread t : existing) {
                         t.stop();
+                        inputArbitrator.releaseThreadPersistentKeys(t.getThreadDef().getId());
                     }
                     threads.removeAll(existing);
                     spawnInstance(def);
@@ -329,16 +459,6 @@ public final class ScriptScheduler {
                         return;
                     }
                     threads.removeAll(existing);
-                    spawnInstance(def);
-                    return;
-                case PARALLEL:
-                    if (existing.size() >= executionConfig.getMaxParallelInstancesPerThread()) {
-                        bridge.showClientLog(
-                                "Max parallel instances reached for thread '" + def.getId() + "'",
-                                LogLevel.WARN
-                        );
-                        return;
-                    }
                     spawnInstance(def);
                     return;
             }

@@ -73,13 +73,46 @@ public final class SecurityScanner {
                     break;
                 case KEY_HOLD:
                 case KEY_PRESS:
-                    if (block.getLogicalKey() == LogicalKey.DROP) {
+                case KEY_ACTION:
+                    if (block.getLogicalKey() == LogicalKey.DROP
+                            && !"UP".equals(block.getActionMode())
+                            && !"RELEASE_ALL".equals(block.getActionMode())) {
                         findings.add(new SecurityFinding(
                                 SecurityFinding.FindingKind.KEY_DROP,
                                 SecurityFinding.Severity.MEDIUM,
                                 location,
                                 blockId,
                                 "Triggers logical DROP key (" + block.getOp().name() + ")"
+                        ));
+                    }
+                    break;
+                case CHAT_ACTION:
+                    if ("RUN_COMMAND".equals(block.getActionMode())) {
+                        findings.add(new SecurityFinding(
+                                SecurityFinding.FindingKind.RUN_COMMAND,
+                                SecurityFinding.Severity.CRITICAL,
+                                location,
+                                blockId,
+                                "Executes command: " + describeExpr(block.getValueExpr())
+                        ));
+                    } else {
+                        findings.add(new SecurityFinding(
+                                SecurityFinding.FindingKind.SEND_CHAT,
+                                SecurityFinding.Severity.HIGH,
+                                location,
+                                blockId,
+                                "Sends chat message: " + describeExpr(block.getValueExpr())
+                        ));
+                    }
+                    break;
+                case SESSION_ACTION:
+                    if ("DISCONNECT".equals(block.getActionMode()) || block.getActionMode() == null) {
+                        findings.add(new SecurityFinding(
+                                SecurityFinding.FindingKind.SESSION_DISCONNECT,
+                                SecurityFinding.Severity.HIGH,
+                                location,
+                                blockId,
+                                "Disconnects from current server"
                         ));
                     }
                     break;

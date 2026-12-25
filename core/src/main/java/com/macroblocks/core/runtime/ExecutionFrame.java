@@ -27,6 +27,7 @@ final class ExecutionFrame {
     int pc;
     int remainingRepeats;
     long iterStartTick;
+    boolean madeProgressThisIter;
     boolean lastIfChainMatched;
     String loopVarName;
     double loopCurrent;

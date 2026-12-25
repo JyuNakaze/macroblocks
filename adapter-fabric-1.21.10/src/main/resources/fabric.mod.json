@@ -5,9 +5,13 @@
 	"name": "MacroBlocks",
 	"description": "Client-side visual block-based automation mod inspired by Vizzy.",
 	"authors": [
-		"MacroBlocks"
+		"JyuNakaze"
 	],
-	"contact": {},
+	"contact": {
+		"homepage": "https://github.com/JyuNakaze/macroblocks",
+		"sources": "https://github.com/JyuNakaze/macroblocks",
+		"issues": "https://github.com/JyuNakaze/macroblocks/issues"
+	},
 	"license": "CC0-1.0",
 	"icon": "assets/macroblocks/icon.png",
 	"environment": "client",
@@ -17,6 +21,9 @@
 		],
 		"client": [
 			"com.macroblocks.client.MacroBlocksClient"
+		],
+		"modmenu": [
+			"com.macroblocks.client.modmenu.ModMenuIntegration"
 		]
 	},
 	"mixins": [
@@ -27,5 +34,15 @@
 		"minecraft": "~1.21.10",
 		"java": ">=21",
 		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": ">=16.0.0"
+	},
+	"custom": {
+		"modmenu": {
+			"links": {
+				"modmenu.github_releases": "https://github.com/JyuNakaze/macroblocks/releases"
+			}
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package com.macroblocks.core.ir;
 
 import com.macroblocks.core.bridge.Vec3d;
+import com.macroblocks.core.bridge.LogicalKey;
 import com.macroblocks.core.json.JsonWriter;
 import com.macroblocks.core.value.MacroList;
 import com.macroblocks.core.value.MacroValue;
@@ -132,6 +133,22 @@ public final class IrSerializer {
             w.endObject(true);
         }
         w.endArray(!params.isEmpty());
+        List<CustomBlockPart> signature = def.getSignatureParts();
+        if (signature != null && !signature.isEmpty()) {
+            w.key("signature", false).beginArray();
+            for (int s = 0; s < signature.size(); s++) {
+                CustomBlockPart part = signature.get(s);
+                w.arrayElement(s == 0).beginObject();
+                w.key("kind", true).writeString(part.getKind().name());
+                w.key("text", false).writeString(part.getText());
+                w.endObject(true);
+            }
+            w.endArray(true);
+        }
+        if (def.hasCanvasPos()) {
+            w.key("x", false).writeNumber(def.getCanvasX());
+            w.key("y", false).writeNumber(def.getCanvasY());
+        }
         w.key("body", false);
         writeBlockList(w, def.getBody());
         w.endObject(true);
@@ -340,6 +357,10 @@ public final class IrSerializer {
                 writeExpr(w, block.getValueExpr());
                 w.key("level", false).writeString(block.getLogLevel().name());
                 break;
+            case DISPLAY:
+                w.key("value", false);
+                writeExpr(w, block.getValueExpr());
+                break;
             case SEND_CHAT:
                 w.key("message", false);
                 writeExpr(w, block.getValueExpr());
@@ -353,6 +374,152 @@ public final class IrSerializer {
                     w.key("itemId", false);
                     writeExpr(w, block.getItemIdExpr());
                 }
+                break;
+            case KEY_ACTION:
+                w.key("key", false).writeString(block.getLogicalKey() == null
+                        ? LogicalKey.FORWARD.name() : block.getLogicalKey().name());
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case RAW_KEY:
+                w.key("combo", false).writeString(block.getKeyCombo() == null ? "W" : block.getKeyCombo());
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case MOUSE_ACTION:
+                w.key("button", false).writeString(block.getActionTarget() == null
+                        ? ActionCatalog.defaultSecondaryKey(block.getOp()) : block.getActionTarget());
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case MOUSE_MOVE:
+                w.key("x", false);
+                writeExpr(w, block.getYawExpr());
+                w.key("y", false);
+                writeExpr(w, block.getPitchExpr());
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case LOOK_ACTION:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                w.key("yaw", false);
+                writeExpr(w, block.getYawExpr());
+                w.key("pitch", false);
+                writeExpr(w, block.getPitchExpr());
+                w.key("durationTicks", false);
+                writeExpr(w, block.getDurationTicksExpr());
+                break;
+            case LOOK_AT:
+                w.key("pos", false);
+                writeExpr(w, block.getTargetPosExpr());
+                w.key("durationTicks", false);
+                writeExpr(w, block.getDurationTicksExpr());
+                break;
+            case CAMERA_VIEW:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case MOVE_SLOT:
+                w.key("fromRegion", false).writeString(block.getActionTarget() == null ? "PLAYER" : block.getActionTarget());
+                w.key("fromSlot", false);
+                writeExpr(w, block.getSlotExpr());
+                w.key("toRegion", false).writeString(block.getSecondaryTarget() == null ? "PLAYER" : block.getSecondaryTarget());
+                w.key("toSlot", false);
+                writeExpr(w, block.getToSlotExpr());
+                w.key("count", false);
+                writeExpr(w, block.getCountExpr());
+                break;
+            case QUICK_MOVE_SLOT:
+                w.key("region", false).writeString(block.getActionTarget() == null ? "CONTAINER" : block.getActionTarget());
+                w.key("slot", false);
+                writeExpr(w, block.getSlotExpr());
+                break;
+            case HAND_ACTION:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case INTERACT_BLOCK:
+                w.key("action", false).writeString(block.getActionTarget() == null
+                        ? ActionCatalog.defaultSecondaryKey(block.getOp()) : block.getActionTarget());
+                w.key("pos", false);
+                writeExpr(w, block.getTargetPosExpr());
+                w.key("face", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case INTERACT_ENTITY:
+                w.key("category", false).writeString(block.getActionTarget() == null
+                        ? ActionCatalog.defaultSecondaryKey(block.getOp()) : block.getActionTarget());
+                w.key("radius", false);
+                writeExpr(w, block.getRangeExpr());
+                w.key("action", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case CHAT_ACTION:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                w.key("text", false);
+                writeExpr(w, block.getValueExpr());
+                break;
+            case SESSION_ACTION:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case NOTIFY_ACTION:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                w.key("text", false);
+                writeExpr(w, block.getValueExpr());
+                break;
+            case PLAY_SOUND:
+                w.key("sound", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                w.key("volume", false);
+                writeExpr(w, block.getVolumeExpr());
+                w.key("pitch", false);
+                writeExpr(w, block.getPitchExpr());
+                break;
+            case CLIENT_ACTION:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case BARITONE_GOTO:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                w.key("pos", false);
+                writeExpr(w, block.getTargetPosExpr());
+                break;
+            case BARITONE_MINE: {
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                List<ExprNode> targets = !block.getArgs().isEmpty()
+                        ? block.getArgs()
+                        : (block.getItemIdExpr() != null
+                            ? java.util.Collections.singletonList(block.getItemIdExpr())
+                            : java.util.Collections.<ExprNode>emptyList());
+                w.key("blockId", false);
+                writeExpr(w, targets.isEmpty() ? null : targets.get(0));
+                if (targets.size() > 1) {
+                    w.key("blockIds", false).beginArray();
+                    for (int i = 0; i < targets.size(); i++) {
+                        w.arrayElement(i == 0);
+                        writeExpr(w, targets.get(i));
+                    }
+                    w.endArray(true);
+                }
+                w.key("count", false);
+                writeExpr(w, block.getCountExpr());
+                break;
+            }
+            case BARITONE_TASK:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                break;
+            case BARITONE_FOLLOW:
+                w.key("mode", false).writeString(block.getActionMode() == null
+                        ? ActionCatalog.defaultPrimaryKey(block.getOp()) : block.getActionMode());
+                w.key("target", false);
+                writeExpr(w, block.getValueExpr());
                 break;
             default:
                 break;
@@ -404,6 +571,29 @@ public final class IrSerializer {
                 w.key("index", false);
                 writeExpr(w, expr.getIndexExpr());
                 break;
+            case CONCAT: {
+                List<ExprNode> parts = expr.getParts();
+                if (parts != null && !parts.isEmpty()) {
+                    w.key("parts", false).beginArray();
+                    for (int i = 0; i < parts.size(); i++) {
+                        w.arrayElement(i == 0);
+                        ExprNode part = parts.get(i);
+                        if (part == null) {
+                            w.beginObject().key("op", true).writeString(ExprOp.CONST_STRING.name())
+                                    .key("value", false).writeString("").endObject(true);
+                        } else {
+                            writeExpr(w, part);
+                        }
+                    }
+                    w.endArray(true);
+                } else {
+                    w.key("left", false);
+                    writeBoolExpr(w, expr.getLeft());
+                    w.key("right", false);
+                    writeBoolExpr(w, expr.getRight());
+                }
+                break;
+            }
             case ADD:
             case SUB:
             case MUL:
@@ -412,7 +602,7 @@ public final class IrSerializer {
             case POW:
             case MIN:
             case MAX:
-            case CONCAT:
+            case RANDOM_RANGE:
             case VEC3_ADD:
             case VEC3_SUB:
             case VEC3_SCALE:
@@ -446,6 +636,33 @@ public final class IrSerializer {
                 w.key("left", false);
                 writeBoolExpr(w, expr.getLeft());
                 break;
+            case MATH_UNARY:
+                w.key("prop", false).writeString(expr.getInfoProp() == null ? "ABS" : expr.getInfoProp());
+                w.key("left", false);
+                if (expr.getLeft() != null) {
+                    writeExpr(w, expr.getLeft());
+                } else {
+                    w.writeNumber(0.0);
+                }
+                break;
+            case VEC3_UNARY:
+                w.key("prop", false).writeString(expr.getInfoProp() == null ? "LENGTH" : expr.getInfoProp());
+                if (expr.getLeft() != null) {
+                    w.key("left", false);
+                    writeExpr(w, expr.getLeft());
+                }
+                break;
+            case VEC3_BINARY:
+                w.key("prop", false).writeString(expr.getInfoProp() == null ? "DOT" : expr.getInfoProp());
+                if (expr.getLeft() != null) {
+                    w.key("left", false);
+                    writeExpr(w, expr.getLeft());
+                }
+                if (expr.getRight() != null) {
+                    w.key("right", false);
+                    writeExpr(w, expr.getRight());
+                }
+                break;
             case FIND_HOTBAR_SLOT:
             case FIND_INVENTORY_SLOT:
                 w.key("itemId", false);
@@ -456,7 +673,13 @@ public final class IrSerializer {
                 writeExpr(w, expr.getMaxDistanceExpr());
                 break;
             case IS_KEY_DOWN:
-                w.key("key", false).writeString(expr.getLogicalKey().name());
+                if (expr.getKeyCombo() != null && !expr.getKeyCombo().trim().isEmpty()) {
+                    w.key("combo", false).writeString(expr.getKeyCombo());
+                } else if (expr.getLogicalKey() != null) {
+                    w.key("key", false).writeString(expr.getLogicalKey().name());
+                } else {
+                    w.key("combo", false).writeString("W");
+                }
                 break;
             case GET_PLAYER_POS:
             case GET_PLAYER_YAW:
@@ -465,6 +688,77 @@ public final class IrSerializer {
             case GET_PLAYER_HUNGER:
             case IS_GUI_OPEN:
             case IS_WINDOW_FOCUSED:
+                break;
+            case INFO_PLAYER:
+            case INFO_NAV:
+            case INFO_PLAYER_STATE:
+            case INFO_HAND:
+            case INFO_WORLD:
+            case INFO_CLIENT_STATE:
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_EFFECT:
+                w.key("effectId", false);
+                writeExpr(w, expr.getItemIdExpr());
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_HAS_EFFECT:
+                w.key("effectId", false);
+                writeExpr(w, expr.getItemIdExpr());
+                break;
+            case INFO_ARMOR:
+                w.key("target", false).writeString(expr.getInfoTarget() == null
+                        ? InfoCatalog.defaultSecondaryKey(expr.getOp()) : expr.getInfoTarget());
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_SLOT:
+                w.key("target", false).writeString(expr.getInfoTarget() == null
+                        ? InfoCatalog.defaultSecondaryKey(expr.getOp()) : expr.getInfoTarget());
+                w.key("slot", false);
+                writeExpr(w, expr.getIndexExpr());
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_ITEM:
+                w.key("itemId", false);
+                writeExpr(w, expr.getItemIdExpr());
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_TARGET:
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                w.key("maxDistance", false);
+                writeExpr(w, expr.getMaxDistanceExpr());
+                break;
+            case INFO_BLOCK_AT:
+            case INFO_BLOCK_STATE:
+                w.key("pos", false);
+                writeExpr(w, expr.getLeft());
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_FIND_BLOCK:
+                w.key("blockId", false);
+                writeExpr(w, expr.getItemIdExpr());
+                w.key("radius", false);
+                writeExpr(w, expr.getMaxDistanceExpr());
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_NEAREST_ENTITY:
+            case INFO_NEAREST_ENTITY_STATE:
+                w.key("target", false).writeString(expr.getInfoTarget() == null
+                        ? InfoCatalog.defaultSecondaryKey(expr.getOp()) : expr.getInfoTarget());
+                w.key("radius", false);
+                writeExpr(w, expr.getMaxDistanceExpr());
+                w.key("prop", false).writeString(expr.getInfoProp() == null
+                        ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : expr.getInfoProp());
+                break;
+            case INFO_BARITONE_RUNNING:
                 break;
             default:
                 break;

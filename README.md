@@ -34,11 +34,12 @@ On Windows PowerShell, use `.\gradlew.bat`.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [IR Schema](docs/IR_SCHEMA.md)
-- [Bridge API](docs/BRIDGE_API.md)
-- [Milestones](docs/MILESTONES.md)
-- [Block Design Spec](docs/BLOCK_DESIGN_SPEC.md)
+- [项目架构与运行时规范](docs/ARCHITECTURE.md)
+- [IR JSON 格式规范](docs/IR_SCHEMA.md)
+- [跨版本桥接接口](docs/BRIDGE_API.md)
+- [指令外观与交互设计规范（纯 UI）](docs/BLOCK_DESIGN_SPEC.md)
+- [全指令参考手册](docs/INSTRUCTIONS_REFERENCE.md)
+- [开发历程与后续规划](docs/HISTORY.md)
 
 ## License
 

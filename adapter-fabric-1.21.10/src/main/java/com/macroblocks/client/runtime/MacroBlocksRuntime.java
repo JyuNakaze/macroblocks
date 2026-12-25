@@ -1,8 +1,10 @@
 package com.macroblocks.client.runtime;
 
 import com.macroblocks.MacroBlocks;
+import com.macroblocks.client.bridge.ClientMessageTracker;
 import com.macroblocks.client.bridge.FabricMcBridge;
 import com.macroblocks.client.camera.SmoothCameraController;
+import com.macroblocks.client.input.RawInputController;
 import com.macroblocks.client.input.VirtualInputState;
 import com.macroblocks.client.storage.MacroConfig;
 import com.macroblocks.client.storage.ScriptRepository;
@@ -74,6 +76,8 @@ public final class MacroBlocksRuntime {
         this.hudVisible = updated.isHudVisible();
         this.scheduler.setExecutionConfig(updated.toExecutionConfig());
         this.scheduler.setLifecycleConfig(updated.toLifecycleConfig());
+        SmoothCameraController.getInstance().setScriptFirstPolicy(
+                updated.getInputArbitrationPolicy() == LifecycleConfig.InputArbitrationPolicy.SCRIPT_FIRST);
         if (persist) {
             updated.save(versionedDir);
         }
@@ -96,7 +100,11 @@ public final class MacroBlocksRuntime {
     public void onDisconnect() {
         scheduler.onWorldLeaveOrDeath();
         VirtualInputState.getInstance().releaseAll();
+        RawInputController.releaseAll();
         SmoothCameraController.getInstance().cancel();
+        bridge.stopBreakingBlock();
+        bridge.getExternalPathing().cancel();
+        ClientMessageTracker.clear();
         lastLevel = null;
         wasDead = false;
     }
@@ -112,7 +120,9 @@ public final class MacroBlocksRuntime {
         if (lastLevel != null && client.level != lastLevel) {
             scheduler.onWorldLeaveOrDeath();
             VirtualInputState.getInstance().releaseAll();
+            RawInputController.releaseAll();
             SmoothCameraController.getInstance().cancel();
+            bridge.getExternalPathing().cancel();
             wasDead = false;
         }
         lastLevel = client.level;
@@ -121,7 +131,9 @@ public final class MacroBlocksRuntime {
         if (dead && !wasDead) {
             scheduler.onWorldLeaveOrDeath();
             VirtualInputState.getInstance().releaseAll();
+            RawInputController.releaseAll();
             SmoothCameraController.getInstance().cancel();
+            bridge.getExternalPathing().cancel();
         }
         wasDead = dead;
 
@@ -183,7 +195,9 @@ public final class MacroBlocksRuntime {
     private void activateParsedScript(String normalizedFile, ScriptIr ir) {
         scheduler.loadScript(ir);
         VirtualInputState.getInstance().releaseAll();
+        RawInputController.releaseAll();
         SmoothCameraController.getInstance().cancel();
+        bridge.getExternalPathing().cancel();
         this.activeScriptFile = normalizedFile;
         this.activeScriptName = ir.getScriptName();
         bridge.showClientLog("Loaded script '" + ir.getScriptName() + "' (" + normalizedFile + ")", LogLevel.INFO);
@@ -218,10 +232,17 @@ public final class MacroBlocksRuntime {
         scheduler.onHotkeyPressed(keyName);
     }
 
+    public void onHotkeyPressed(String legacyKeyName, String pressedToken) {
+        scheduler.onHotkeyPressed(legacyKeyName, pressedToken);
+    }
+
     public void emergencyStop() {
         scheduler.emergencyStop();
         VirtualInputState.getInstance().releaseAll();
+        RawInputController.releaseAll();
         SmoothCameraController.getInstance().cancel();
+        bridge.stopBreakingBlock();
+        bridge.getExternalPathing().cancel();
         killSwitchBannerUntilMs = System.currentTimeMillis() + 3000L;
     }
 

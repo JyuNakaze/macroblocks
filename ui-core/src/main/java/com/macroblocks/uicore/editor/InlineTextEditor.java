@@ -71,6 +71,17 @@ public final class InlineTextEditor {
         this.lastActivityMs = System.currentTimeMillis();
     }
 
+    public void replaceAllText(String newText) {
+        if (!active) {
+            return;
+        }
+        this.buffer = new StringBuilder(newText == null ? "" : newText);
+        this.cursor = this.buffer.length();
+        this.selectAllPending = false;
+        this.lastActivityMs = System.currentTimeMillis();
+        revalidate();
+    }
+
     public boolean isCaretVisible() {
         if (!active) {
             return false;

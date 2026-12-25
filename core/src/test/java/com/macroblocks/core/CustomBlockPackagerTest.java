@@ -5,6 +5,7 @@ import com.macroblocks.core.ir.BlockOp;
 import com.macroblocks.core.ir.CustomBlockDef;
 import com.macroblocks.core.ir.CustomBlockPackager;
 import com.macroblocks.core.ir.CustomBlockParam;
+import com.macroblocks.core.ir.CustomBlockPart;
 import com.macroblocks.core.ir.ExprNode;
 import com.macroblocks.core.ir.ExprOp;
 import com.macroblocks.core.ir.IrParser;
@@ -15,6 +16,11 @@ import com.macroblocks.core.ir.ScriptIr;
 import com.macroblocks.core.ir.ThreadDef;
 import com.macroblocks.core.ir.TriggerType;
 import com.macroblocks.core.ir.VariableDef;
+import com.macroblocks.core.mock.MockMcBridge;
+import com.macroblocks.core.runtime.ExecutionConfig;
+import com.macroblocks.core.runtime.LifecycleConfig;
+import com.macroblocks.core.runtime.ScriptScheduler;
+import com.macroblocks.core.value.MacroValue;
 import com.macroblocks.core.value.ValueType;
 import org.junit.jupiter.api.Test;
 
@@ -95,5 +101,80 @@ public class CustomBlockPackagerTest {
         // Round-trip through JSON
         ScriptIr reparsed = IrParser.parse(IrSerializer.serialize(inlined));
         assertNotNull(reparsed.findCustomBlock("leaf_step"));
+    }
+
+    @Test
+    void customBlockSignaturePartsAndCanvasPositionRoundTripAndExecute() {
+        java.util.List<CustomBlockPart> sig = Arrays.asList(
+                CustomBlockPart.text("abc"),
+                CustomBlockPart.param("j"),
+                CustomBlockPart.text("to"),
+                CustomBlockPart.param("k")
+        );
+        java.util.List<CustomBlockParam> params = Arrays.asList(
+                new CustomBlockParam("j", ValueType.NUMBER),
+                new CustomBlockParam("k", ValueType.NUMBER)
+        );
+        java.util.List<BlockNode> body = Arrays.asList(
+                BlockNode.builder("cb1", BlockOp.SET_VAR)
+                        .varName("result")
+                        .valueExpr(ExprNode.builder(ExprOp.ADD)
+                                .left(ExprNode.builder(ExprOp.GET_VAR).name("j").build())
+                                .right(ExprNode.builder(ExprOp.GET_VAR).name("k").build())
+                                .build())
+                        .build(),
+                BlockNode.builder("cb2", BlockOp.RETURN).build(),
+                BlockNode.builder("cb3", BlockOp.SET_VAR)
+                        .varName("result")
+                        .valueExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(-1.0).build())
+                        .build()
+        );
+        CustomBlockDef def = new CustomBlockDef("abc", params, sig, body, 128.5, 256.25, true);
+        ThreadDef main = new ThreadDef(
+                "t_main",
+                "Main",
+                new OnStartConfig(TriggerType.ON_SCRIPT_LOAD, null, null, null, ReentryPolicy.IGNORE, 0),
+                Collections.singletonList(
+                        BlockNode.builder("call1", BlockOp.CALL_CUSTOM)
+                                .customBlockName("abc")
+                                .args(Arrays.asList(
+                                        ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(13.0).build(),
+                                        ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(29.0).build()
+                                ))
+                                .build()
+                )
+        );
+        ScriptIr script = new ScriptIr(
+                1,
+                "1.21.10",
+                "custom_sig_demo",
+                Collections.singletonList(new VariableDef("result", ValueType.NUMBER, MacroValue.ofNumber(0.0))),
+                Collections.singletonList(def),
+                Collections.singletonList(main)
+        );
+
+        String json = IrSerializer.serialize(script);
+        ScriptIr reparsed = IrParser.parse(json);
+        CustomBlockDef rpDef = reparsed.findCustomBlock("abc");
+        assertNotNull(rpDef);
+        assertTrue(rpDef.hasCanvasPos());
+        assertEquals(128.5, rpDef.getCanvasX(), 1e-6);
+        assertEquals(256.25, rpDef.getCanvasY(), 1e-6);
+        assertEquals(4, rpDef.getSignatureParts().size());
+        assertEquals(CustomBlockPart.Kind.TEXT, rpDef.getSignatureParts().get(0).getKind());
+        assertEquals("abc", rpDef.getSignatureParts().get(0).getText());
+        assertEquals(CustomBlockPart.Kind.PARAM, rpDef.getSignatureParts().get(1).getKind());
+        assertEquals("j", rpDef.getSignatureParts().get(1).getText());
+        assertEquals(CustomBlockPart.Kind.TEXT, rpDef.getSignatureParts().get(2).getKind());
+        assertEquals("to", rpDef.getSignatureParts().get(2).getText());
+        assertEquals(CustomBlockPart.Kind.PARAM, rpDef.getSignatureParts().get(3).getKind());
+        assertEquals("k", rpDef.getSignatureParts().get(3).getText());
+
+        // Execute multi-param CALL_CUSTOM and ensure RETURN stops before cb3
+        MockMcBridge bridge = new MockMcBridge();
+        ScriptScheduler scheduler = new ScriptScheduler(bridge, ExecutionConfig.defaults(), LifecycleConfig.defaults(), () -> 0L);
+        scheduler.loadScript(reparsed);
+        scheduler.tick();
+        assertEquals(42.0, scheduler.getVariableStore().get("result").asNumber(), 1e-9);
     }
 }

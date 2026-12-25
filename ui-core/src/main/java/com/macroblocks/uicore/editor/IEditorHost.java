@@ -47,4 +47,12 @@ public interface IEditorHost {
 
     default void playUiSound(UiSoundEvent sound) {
     }
+
+    default boolean isBaritoneAvailable() {
+        return false;
+    }
+
+    default List<GameIdSuggestion> suggestGameIds(GameIdCategory category, String query, int limit) {
+        return Collections.emptyList();
+    }
 }

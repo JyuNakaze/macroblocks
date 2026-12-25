@@ -1,6 +1,7 @@
 package com.macroblocks.client.input;
 
 import com.macroblocks.core.bridge.LogicalKey;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
@@ -12,12 +13,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Tracks virtual key states produced by the core scheduler and merges them safely with real player keys.
+ * Tracks virtual key states and suppressed conflicting real keys produced by the core scheduler.
  */
 public final class VirtualInputState {
     private static final VirtualInputState INSTANCE = new VirtualInputState();
 
     private final EnumMap<LogicalKey, Boolean> virtualKeyStates = new EnumMap<>(LogicalKey.class);
+    private final EnumSet<LogicalKey> suppressedRealKeys = EnumSet.noneOf(LogicalKey.class);
 
     private VirtualInputState() {
         for (LogicalKey key : LogicalKey.values()) {
@@ -36,12 +38,32 @@ public final class VirtualInputState {
         boolean wasDown = Boolean.TRUE.equals(virtualKeyStates.get(key));
         virtualKeyStates.put(key, Boolean.valueOf(down));
 
-        if (!wasDown && down && isClickDrivenKey(key) && !hasRealConflict(key)) {
+        if (!wasDown && down && isClickDrivenKey(key) && !isRealKeySuppressed(key)) {
             KeyMapping mapping = resolveMapping(key);
             if (mapping instanceof KeyMappingAccess access) {
                 access.macroblocks$queueVirtualClick();
             }
         }
+    }
+
+    public void setSuppressedRealKey(LogicalKey key, boolean suppressed) {
+        if (key == null) {
+            return;
+        }
+        if (suppressed) {
+            suppressedRealKeys.add(key);
+        } else {
+            suppressedRealKeys.remove(key);
+        }
+    }
+
+    public boolean isRealKeySuppressed(LogicalKey key) {
+        return key != null && suppressedRealKeys.contains(key);
+    }
+
+    public boolean isMappingSuppressed(KeyMapping mapping) {
+        LogicalKey key = resolveLogicalKey(mapping);
+        return key != null && suppressedRealKeys.contains(key);
     }
 
     public boolean isRealKeyDown(LogicalKey key) {
@@ -57,16 +79,36 @@ public final class VirtualInputState {
         if (key == null) {
             return false;
         }
-        if (!Boolean.TRUE.equals(virtualKeyStates.get(key))) {
-            return false;
+        return Boolean.TRUE.equals(virtualKeyStates.get(key));
+    }
+
+    /**
+     * Returns true when a physical GLFW key corresponds to a logical action key currently controlled
+     * (or opposed/suppressed) by a higher-priority logical script action.
+     */
+    public boolean isPhysicalKeyBlockedByLogicalAction(int glfwKeyCode) {
+        for (LogicalKey key : LogicalKey.values()) {
+            boolean controlled = Boolean.TRUE.equals(virtualKeyStates.get(key)) || suppressedRealKeys.contains(key);
+            if (!controlled) {
+                continue;
+            }
+            KeyMapping mapping = resolveMapping(key);
+            if (mapping != null) {
+                String saved = mapping.saveString();
+                InputConstants.Key bound = InputConstants.getKey(saved);
+                if (bound != null && bound.getType() == InputConstants.Type.KEYSYM && bound.getValue() == glfwKeyCode) {
+                    return true;
+                }
+            }
         }
-        return !hasRealConflict(key);
+        return false;
     }
 
     public void releaseAll() {
         for (LogicalKey key : LogicalKey.values()) {
             virtualKeyStates.put(key, Boolean.FALSE);
         }
+        suppressedRealKeys.clear();
     }
 
     public Set<LogicalKey> getActiveVirtualKeys() {
@@ -77,14 +119,6 @@ public final class VirtualInputState {
             }
         }
         return Collections.unmodifiableSet(active);
-    }
-
-    private boolean hasRealConflict(LogicalKey key) {
-        if (isRealKeyDown(key)) {
-            return true;
-        }
-        LogicalKey opposite = key.getOpposite();
-        return opposite != null && isRealKeyDown(opposite);
     }
 
     private static boolean isClickDrivenKey(LogicalKey key) {

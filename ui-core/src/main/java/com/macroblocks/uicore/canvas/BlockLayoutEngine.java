@@ -3,10 +3,15 @@ package com.macroblocks.uicore.canvas;
 import com.macroblocks.core.bridge.LogLevel;
 import com.macroblocks.core.bridge.LogicalKey;
 import com.macroblocks.core.ir.BlockOp;
+import com.macroblocks.core.ir.CustomBlockDef;
+import com.macroblocks.core.ir.CustomBlockPart;
 import com.macroblocks.core.ir.ExprOp;
+import com.macroblocks.core.ir.InfoCatalog;
 import com.macroblocks.core.ir.ReentryPolicy;
 import com.macroblocks.core.ir.TriggerType;
+import com.macroblocks.uicore.editor.GameIdCategory;
 import com.macroblocks.uicore.model.EditorBlock;
+import com.macroblocks.uicore.model.EditorCustomDef;
 import com.macroblocks.uicore.model.EditorDocument;
 import com.macroblocks.uicore.model.EditorExpr;
 import com.macroblocks.uicore.model.EditorThread;
@@ -17,7 +22,9 @@ import com.macroblocks.uicore.render.IRenderContext;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Computes exact world-space geometry for Hat, Statement, C-block, recursive Expression pills/diamonds,
@@ -48,6 +55,7 @@ public final class BlockLayoutEngine {
         public final EditorExpr targetExpr;
         public final EditorThread targetThread;
         public final EditorBlock targetBlock;
+        public final EditorCustomDef targetCustomDef;
         public final EditorExpr targetParentExpr;
         public final int targetSlotIndex;
         public final String liveText;
@@ -66,9 +74,26 @@ public final class BlockLayoutEngine {
                 boolean selectAllPending,
                 boolean invalidInput
         ) {
+            this(targetExpr, targetThread, targetBlock, null, targetParentExpr, targetSlotIndex,
+                    liveText, cursor, selectAllPending, invalidInput);
+        }
+
+        public LiveEditOverlay(
+                EditorExpr targetExpr,
+                EditorThread targetThread,
+                EditorBlock targetBlock,
+                EditorCustomDef targetCustomDef,
+                EditorExpr targetParentExpr,
+                int targetSlotIndex,
+                String liveText,
+                int cursor,
+                boolean selectAllPending,
+                boolean invalidInput
+        ) {
             this.targetExpr = targetExpr;
             this.targetThread = targetThread;
             this.targetBlock = targetBlock;
+            this.targetCustomDef = targetCustomDef;
             this.targetParentExpr = targetParentExpr;
             this.targetSlotIndex = targetSlotIndex;
             this.liveText = liveText == null ? "" : liveText;
@@ -78,11 +103,16 @@ public final class BlockLayoutEngine {
         }
 
         boolean matchesSlot(EditorThread thread, EditorBlock block, EditorExpr parentExpr, int slotIndex) {
+            return matchesSlot(thread, block, null, parentExpr, slotIndex);
+        }
+
+        boolean matchesSlot(EditorThread thread, EditorBlock block, EditorCustomDef customDef, EditorExpr parentExpr, int slotIndex) {
             return targetExpr == null
                     && targetSlotIndex >= 0
                     && slotIndex == targetSlotIndex
                     && thread == targetThread
                     && block == targetBlock
+                    && customDef == targetCustomDef
                     && parentExpr == targetParentExpr;
         }
     }
@@ -103,6 +133,25 @@ public final class BlockLayoutEngine {
     private DragInsertPreview activeInsertPreview;
     private Rect activeLiveEditBounds;
     private boolean editingNextEmptyExpr;
+    private EditorThread activeKeyCaptureThread;
+    private EditorBlock activeKeyCaptureBlock;
+    private EditorExpr activeKeyCaptureExpr;
+    private int activeKeyCaptureSlotIndex = -1;
+    private String activeKeyCapturePreview = "";
+    private final List<String> activeLoopVars = new ArrayList<String>();
+    private Map<String, CustomBlockDef> customDefLookup = Collections.emptyMap();
+
+    public void setCustomDefLookup(Map<String, CustomBlockDef> lookup) {
+        this.customDefLookup = lookup == null ? Collections.<String, CustomBlockDef>emptyMap() : lookup;
+    }
+
+    public void setActiveKeyCapture(EditorThread thread, EditorBlock block, EditorExpr expr, int slotIndex, String previewText) {
+        this.activeKeyCaptureThread = thread;
+        this.activeKeyCaptureBlock = block;
+        this.activeKeyCaptureExpr = expr;
+        this.activeKeyCaptureSlotIndex = slotIndex;
+        this.activeKeyCapturePreview = previewText == null ? "" : previewText;
+    }
 
     public static final class TextSegment {
         public final int x;
@@ -296,8 +345,34 @@ public final class BlockLayoutEngine {
         }
     }
 
+    public static final class CustomDefLayout {
+        public final EditorCustomDef customDef;
+        public final Rect hatCapBounds;
+        public final Rect hatHeaderBounds;
+        public final List<TextSegment> labels;
+        public final List<ParamSlot> paramSlots;
+        public final List<BlockLayout> blocks;
+
+        public CustomDefLayout(
+                EditorCustomDef customDef,
+                Rect hatCapBounds,
+                Rect hatHeaderBounds,
+                List<TextSegment> labels,
+                List<ParamSlot> paramSlots,
+                List<BlockLayout> blocks
+        ) {
+            this.customDef = customDef;
+            this.hatCapBounds = hatCapBounds;
+            this.hatHeaderBounds = hatHeaderBounds;
+            this.labels = labels;
+            this.paramSlots = paramSlots;
+            this.blocks = blocks;
+        }
+    }
+
     public static final class LayoutSnapshot {
         public final List<ThreadLayout> threads;
+        public final List<CustomDefLayout> customDefs;
         public final List<FloatingStackLayout> floatingStacks;
         public final List<FloatingExprLayout> floatingExprs;
         public final List<ParamSlot> allParamSlots;
@@ -358,7 +433,22 @@ public final class BlockLayoutEngine {
                 List<SnapTarget> exprSnapTargets,
                 Rect liveEditBounds
         ) {
+            this(threads, Collections.<CustomDefLayout>emptyList(), floatingStacks, floatingExprs,
+                    allParamSlots, statementSnapTargets, exprSnapTargets, liveEditBounds);
+        }
+
+        public LayoutSnapshot(
+                List<ThreadLayout> threads,
+                List<CustomDefLayout> customDefs,
+                List<FloatingStackLayout> floatingStacks,
+                List<FloatingExprLayout> floatingExprs,
+                List<ParamSlot> allParamSlots,
+                List<SnapTarget> statementSnapTargets,
+                List<SnapTarget> exprSnapTargets,
+                Rect liveEditBounds
+        ) {
             this.threads = Collections.unmodifiableList(threads);
+            this.customDefs = Collections.unmodifiableList(customDefs);
             this.floatingStacks = Collections.unmodifiableList(floatingStacks);
             this.floatingExprs = Collections.unmodifiableList(floatingExprs);
             this.allParamSlots = Collections.unmodifiableList(allParamSlots);
@@ -368,7 +458,7 @@ public final class BlockLayoutEngine {
         }
 
         public Rect getContentBounds() {
-            if (threads.isEmpty() && floatingStacks.isEmpty() && floatingExprs.isEmpty()) {
+            if (threads.isEmpty() && customDefs.isEmpty() && floatingStacks.isEmpty() && floatingExprs.isEmpty()) {
                 return null;
             }
             int minX = Integer.MAX_VALUE;
@@ -381,6 +471,18 @@ public final class BlockLayoutEngine {
                 maxX = Math.max(maxX, tl.hatHeaderBounds.right());
                 maxY = Math.max(maxY, tl.hatHeaderBounds.bottom());
                 for (BlockLayout bl : tl.blocks) {
+                    minX = Math.min(minX, bl.totalBounds.x);
+                    minY = Math.min(minY, bl.totalBounds.y);
+                    maxX = Math.max(maxX, bl.totalBounds.right());
+                    maxY = Math.max(maxY, bl.totalBounds.bottom());
+                }
+            }
+            for (CustomDefLayout cdl : customDefs) {
+                minX = Math.min(minX, cdl.hatCapBounds.x);
+                minY = Math.min(minY, cdl.hatCapBounds.y);
+                maxX = Math.max(maxX, cdl.hatHeaderBounds.right());
+                maxY = Math.max(maxY, cdl.hatHeaderBounds.bottom());
+                for (BlockLayout bl : cdl.blocks) {
                     minX = Math.min(minX, bl.totalBounds.x);
                     minY = Math.min(minY, bl.totalBounds.y);
                     maxX = Math.max(maxX, bl.totalBounds.right());
@@ -411,7 +513,7 @@ public final class BlockLayoutEngine {
     }
 
     private static final class RowItemSpec {
-        enum ItemType { LABEL, TEXT, CYCLE, EXPR }
+        enum ItemType { LABEL, TEXT, CYCLE, DROPDOWN, KEY_CAPTURE, EXPR }
 
         final ItemType type;
         final String text;
@@ -423,6 +525,9 @@ public final class BlockLayoutEngine {
         final ParamSlot.ActionCallback action;
         final ParamSlot.ExprGetter exprGetter;
         final ParamSlot.ExprSetter exprSetter;
+        final List<com.macroblocks.core.ir.InfoCatalog.Option> dropdownOptions;
+        final GameIdCategory gameIdCategory;
+        final boolean acceptsAnyExpr;
 
         private RowItemSpec(
                 ItemType type,
@@ -436,6 +541,57 @@ public final class BlockLayoutEngine {
                 ParamSlot.ExprGetter exprGetter,
                 ParamSlot.ExprSetter exprSetter
         ) {
+            this(type, text, color, paramKind, slotShape, stringGetter, stringSetter, action, exprGetter, exprSetter, null, GameIdCategory.NONE, false);
+        }
+
+        private RowItemSpec(
+                ItemType type,
+                String text,
+                int color,
+                ParamSlot.ParamKind paramKind,
+                ParamSlot.SlotShape slotShape,
+                ParamSlot.StringGetter stringGetter,
+                ParamSlot.StringSetter stringSetter,
+                ParamSlot.ActionCallback action,
+                ParamSlot.ExprGetter exprGetter,
+                ParamSlot.ExprSetter exprSetter,
+                List<com.macroblocks.core.ir.InfoCatalog.Option> dropdownOptions
+        ) {
+            this(type, text, color, paramKind, slotShape, stringGetter, stringSetter, action, exprGetter, exprSetter, dropdownOptions, GameIdCategory.NONE, false);
+        }
+
+        private RowItemSpec(
+                ItemType type,
+                String text,
+                int color,
+                ParamSlot.ParamKind paramKind,
+                ParamSlot.SlotShape slotShape,
+                ParamSlot.StringGetter stringGetter,
+                ParamSlot.StringSetter stringSetter,
+                ParamSlot.ActionCallback action,
+                ParamSlot.ExprGetter exprGetter,
+                ParamSlot.ExprSetter exprSetter,
+                List<com.macroblocks.core.ir.InfoCatalog.Option> dropdownOptions,
+                GameIdCategory gameIdCategory
+        ) {
+            this(type, text, color, paramKind, slotShape, stringGetter, stringSetter, action, exprGetter, exprSetter, dropdownOptions, gameIdCategory, false);
+        }
+
+        private RowItemSpec(
+                ItemType type,
+                String text,
+                int color,
+                ParamSlot.ParamKind paramKind,
+                ParamSlot.SlotShape slotShape,
+                ParamSlot.StringGetter stringGetter,
+                ParamSlot.StringSetter stringSetter,
+                ParamSlot.ActionCallback action,
+                ParamSlot.ExprGetter exprGetter,
+                ParamSlot.ExprSetter exprSetter,
+                List<com.macroblocks.core.ir.InfoCatalog.Option> dropdownOptions,
+                GameIdCategory gameIdCategory,
+                boolean acceptsAnyExpr
+        ) {
             this.type = type;
             this.text = text;
             this.color = color;
@@ -446,6 +602,9 @@ public final class BlockLayoutEngine {
             this.action = action;
             this.exprGetter = exprGetter;
             this.exprSetter = exprSetter;
+            this.dropdownOptions = dropdownOptions;
+            this.gameIdCategory = gameIdCategory == null ? GameIdCategory.NONE : gameIdCategory;
+            this.acceptsAnyExpr = acceptsAnyExpr;
         }
     }
 
@@ -453,6 +612,7 @@ public final class BlockLayoutEngine {
         final IRenderContext rc;
         final EditorThread ownerThread;
         final EditorBlock ownerBlock;
+        final EditorCustomDef ownerCustomDef;
         final int startX;
         final int minRowH;
         final int minWidth;
@@ -473,9 +633,23 @@ public final class BlockLayoutEngine {
                 int minWidth,
                 boolean registerNestedExprSlots
         ) {
+            this(rc, ownerThread, ownerBlock, null, startX, minRowH, minWidth, registerNestedExprSlots);
+        }
+
+        RowBuilder(
+                IRenderContext rc,
+                EditorThread ownerThread,
+                EditorBlock ownerBlock,
+                EditorCustomDef ownerCustomDef,
+                int startX,
+                int minRowH,
+                int minWidth,
+                boolean registerNestedExprSlots
+        ) {
             this.rc = rc;
             this.ownerThread = ownerThread;
             this.ownerBlock = ownerBlock;
+            this.ownerCustomDef = ownerCustomDef;
             this.startX = startX;
             this.minRowH = minRowH;
             this.minWidth = minWidth;
@@ -589,7 +763,96 @@ public final class BlockLayoutEngine {
             ));
         }
 
+        void addCompactActionChip(
+                final String symbol,
+                ParamSlot.ActionCallback onClick
+        ) {
+            items.add(new RowItemSpec(
+                    RowItemSpec.ItemType.CYCLE,
+                    symbol,
+                    0,
+                    ParamSlot.ParamKind.COMPACT_ACTION,
+                    ParamSlot.SlotShape.RECT,
+                    new ParamSlot.StringGetter() {
+                        @Override public String get() { return symbol; }
+                    },
+                    null,
+                    onClick,
+                    null,
+                    null
+            ));
+        }
+
+        void addDropdownChip(
+                List<com.macroblocks.core.ir.InfoCatalog.Option> options,
+                ParamSlot.StringGetter getter,
+                ParamSlot.StringSetter setter
+        ) {
+            items.add(new RowItemSpec(
+                    RowItemSpec.ItemType.DROPDOWN,
+                    null,
+                    0,
+                    ParamSlot.ParamKind.DROPDOWN,
+                    ParamSlot.SlotShape.RECT,
+                    getter,
+                    setter,
+                    null,
+                    null,
+                    null,
+                    options
+            ));
+        }
+
+        void addKeyCaptureChip(
+                ParamSlot.StringGetter getter,
+                ParamSlot.StringSetter setter
+        ) {
+            items.add(new RowItemSpec(
+                    RowItemSpec.ItemType.KEY_CAPTURE,
+                    null,
+                    0,
+                    ParamSlot.ParamKind.KEY_CAPTURE,
+                    ParamSlot.SlotShape.RECT,
+                    getter,
+                    setter,
+                    null,
+                    null,
+                    null
+            ));
+        }
+
         void addExprChip(
+                ParamSlot.SlotShape expectedShape,
+                ParamSlot.ExprGetter getter,
+                ParamSlot.ExprSetter setter
+        ) {
+            addExprChip(expectedShape, GameIdCategory.NONE, getter, setter);
+        }
+
+        void addExprChip(
+                ParamSlot.SlotShape expectedShape,
+                GameIdCategory gameIdCategory,
+                ParamSlot.ExprGetter getter,
+                ParamSlot.ExprSetter setter
+        ) {
+            items.add(new RowItemSpec(
+                    RowItemSpec.ItemType.EXPR,
+                    null,
+                    0,
+                    ParamSlot.ParamKind.EXPR_SLOT,
+                    expectedShape,
+                    null,
+                    null,
+                    null,
+                    getter,
+                    setter,
+                    null,
+                    gameIdCategory,
+                    false
+            ));
+        }
+
+        void addAnyExprChip(
                 ParamSlot.SlotShape expectedShape,
                 ParamSlot.ExprGetter getter,
                 ParamSlot.ExprSetter setter
@@ -604,7 +867,10 @@ public final class BlockLayoutEngine {
                     null,
                     null,
                     getter,
-                    setter
+                    setter,
+                    null,
+                    GameIdCategory.NONE,
+                    true
             ));
         }
 
@@ -632,7 +898,7 @@ public final class BlockLayoutEngine {
                     int mySlotIndex = rowSlotIndex++;
                     boolean editingThisSlot = registerNestedExprSlots
                             && activeLiveEdit != null
-                            && activeLiveEdit.matchesSlot(ownerThread, ownerBlock, null, mySlotIndex);
+                            && activeLiveEdit.matchesSlot(ownerThread, ownerBlock, ownerCustomDef, null, mySlotIndex);
                     String raw = item.stringGetter.get();
                     String display = editingThisSlot
                             ? activeLiveEdit.liveText
@@ -658,6 +924,7 @@ public final class BlockLayoutEngine {
                             listOnly,
                             ownerThread,
                             ownerBlock,
+                            ownerCustomDef,
                             null,
                             mySlotIndex,
                             editingThisSlot,
@@ -665,13 +932,18 @@ public final class BlockLayoutEngine {
                             item.stringSetter,
                             null,
                             null,
-                            null
+                            null,
+                            null,
+                            InfoCatalog.BadgeKind.ENUM,
+                            GameIdCategory.NONE
                     ));
                     cursorX += w + BLOCK_ITEM_GAP;
                 } else if (item.type == RowItemSpec.ItemType.CYCLE) {
                     int mySlotIndex = rowSlotIndex++;
                     String display = item.stringGetter.get();
-                    int w = Math.max(30, rc.measureTextWidth(display) + 12);
+                    int w = item.paramKind == ParamSlot.ParamKind.COMPACT_ACTION
+                            ? EXPR_BASE_HEIGHT
+                            : Math.max(30, rc.measureTextWidth(display) + 12);
                     int h = EXPR_BASE_HEIGHT;
                     int chipY = rowY + (finalRowH - h) / 2;
                     Rect rect = new Rect(cursorX, chipY, w, h);
@@ -691,6 +963,74 @@ public final class BlockLayoutEngine {
                             null,
                             null,
                             item.action
+                    ));
+                    cursorX += w + BLOCK_ITEM_GAP;
+                } else if (item.type == RowItemSpec.ItemType.DROPDOWN) {
+                    int mySlotIndex = rowSlotIndex++;
+                    List<com.macroblocks.core.ir.InfoCatalog.Option> opts = item.dropdownOptions == null
+                            ? Collections.<com.macroblocks.core.ir.InfoCatalog.Option>emptyList()
+                            : item.dropdownOptions;
+                    com.macroblocks.core.ir.InfoCatalog.Option current =
+                            com.macroblocks.core.ir.InfoCatalog.findOption(opts, item.stringGetter.get());
+                    boolean hasBadge = current != null
+                            && current.badge != com.macroblocks.core.ir.InfoCatalog.BadgeKind.ENUM;
+                    String label = current == null ? "..." : current.label;
+                    int w = Math.max(32, 3 + (hasBadge ? 13 : 0) + rc.measureTextWidth(label) + 4 + 5 + 4);
+                    int h = EXPR_BASE_HEIGHT;
+                    int chipY = rowY + (finalRowH - h) / 2;
+                    Rect rect = new Rect(cursorX, chipY, w, h);
+                    slots.add(new ParamSlot(
+                            rect,
+                            ParamSlot.ParamKind.DROPDOWN,
+                            ParamSlot.SlotShape.RECT,
+                            false,
+                            false,
+                            ownerThread,
+                            ownerBlock,
+                            null,
+                            mySlotIndex,
+                            false,
+                            item.stringGetter,
+                            item.stringSetter,
+                            null,
+                            null,
+                            null,
+                            opts,
+                            current == null ? com.macroblocks.core.ir.InfoCatalog.BadgeKind.ENUM : current.badge
+                    ));
+                    cursorX += w + BLOCK_ITEM_GAP;
+                } else if (item.type == RowItemSpec.ItemType.KEY_CAPTURE) {
+                    int mySlotIndex = rowSlotIndex++;
+                    boolean capturing = registerNestedExprSlots
+                            && activeKeyCaptureExpr == null
+                            && activeKeyCaptureSlotIndex == mySlotIndex
+                            && (ownerBlock != null
+                                ? activeKeyCaptureBlock == ownerBlock
+                                : (activeKeyCaptureBlock == null && activeKeyCaptureThread == ownerThread));
+                    String raw = item.stringGetter.get();
+                    String display = capturing
+                            ? (activeKeyCapturePreview.isEmpty() ? "请按键..." : activeKeyCapturePreview)
+                            : ((raw == null || raw.isEmpty()) ? "未设置" : raw);
+                    int w = Math.max(34, rc.measureTextWidth(display) + 12);
+                    int h = EXPR_BASE_HEIGHT;
+                    int chipY = rowY + (finalRowH - h) / 2;
+                    Rect rect = new Rect(cursorX, chipY, w, h);
+                    slots.add(new ParamSlot(
+                            rect,
+                            ParamSlot.ParamKind.KEY_CAPTURE,
+                            ParamSlot.SlotShape.RECT,
+                            false,
+                            false,
+                            ownerThread,
+                            ownerBlock,
+                            null,
+                            mySlotIndex,
+                            capturing,
+                            item.stringGetter,
+                            item.stringSetter,
+                            null,
+                            null,
+                            null
                     ));
                     cursorX += w + BLOCK_ITEM_GAP;
                 } else if (item.type == RowItemSpec.ItemType.EXPR) {
@@ -721,7 +1061,7 @@ public final class BlockLayoutEngine {
                             el.bounds,
                             ParamSlot.ParamKind.EXPR_SLOT,
                             item.slotShape,
-                            false,
+                            item.acceptsAnyExpr,
                             false,
                             ownerThread,
                             ownerBlock,
@@ -732,7 +1072,10 @@ public final class BlockLayoutEngine {
                             null,
                             item.exprGetter,
                             item.exprSetter,
-                            null
+                            null,
+                            Collections.<InfoCatalog.Option>emptyList(),
+                            InfoCatalog.BadgeKind.ENUM,
+                            item.gameIdCategory
                     ));
                     cursorX += el.bounds.w + BLOCK_ITEM_GAP;
                 }
@@ -758,36 +1101,57 @@ public final class BlockLayoutEngine {
         this.editingNextEmptyExpr = false;
         try {
             List<ThreadLayout> threadLayouts = new ArrayList<ThreadLayout>();
+            List<CustomDefLayout> customDefLayouts = new ArrayList<CustomDefLayout>();
             List<FloatingStackLayout> floatingLayouts = new ArrayList<FloatingStackLayout>();
             List<FloatingExprLayout> floatingExprLayouts = new ArrayList<FloatingExprLayout>();
             List<ParamSlot> allSlots = new ArrayList<ParamSlot>();
             List<SnapTarget> stmtSnaps = new ArrayList<SnapTarget>();
             List<SnapTarget> exprSnaps = new ArrayList<SnapTarget>();
 
+            Map<String, CustomBlockDef> prevLookup = this.customDefLookup;
+            Map<String, CustomBlockDef> mergedLookup = new HashMap<String, CustomBlockDef>(prevLookup);
             if (document != null) {
-                for (EditorThread thread : document.getThreads()) {
-                    threadLayouts.add(layoutThread(thread, rc, allSlots, stmtSnaps, exprSnaps));
+                for (CustomBlockDef c : document.getCustomBlocks()) {
+                    mergedLookup.put(c.getName(), c);
                 }
-                for (FloatingStack stack : document.getFloatingStacks()) {
-                    if (!stack.getBlocks().isEmpty()) {
-                        floatingLayouts.add(layoutFloatingStack(stack, rc, allSlots, stmtSnaps, exprSnaps));
+                for (EditorCustomDef ed : document.getCustomDefs()) {
+                    mergedLookup.put(ed.getName(), ed.toCustomBlockDef());
+                }
+            }
+            this.customDefLookup = mergedLookup;
+
+            try {
+                if (document != null) {
+                    for (EditorThread thread : document.getThreads()) {
+                        threadLayouts.add(layoutThread(thread, rc, allSlots, stmtSnaps, exprSnaps));
+                    }
+                    for (EditorCustomDef customDef : document.getCustomDefs()) {
+                        customDefLayouts.add(layoutCustomDef(customDef, rc, allSlots, stmtSnaps, exprSnaps));
+                    }
+                    for (FloatingStack stack : document.getFloatingStacks()) {
+                        if (!stack.getBlocks().isEmpty()) {
+                            floatingLayouts.add(layoutFloatingStack(stack, rc, allSlots, stmtSnaps, exprSnaps));
+                        }
+                    }
+                    for (FloatingExpr fe : document.getFloatingExprs()) {
+                        if (fe.getExpr() != null) {
+                            int fx = (int) Math.round(fe.getX());
+                            int fy = (int) Math.round(fe.getY());
+                            int fh = computeExprHeight(fe.getExpr());
+                            ParamSlot.SlotShape shape = fe.getExpr().isBooleanExpr()
+                                    ? ParamSlot.SlotShape.DIAMOND
+                                    : ParamSlot.SlotShape.CAPSULE;
+                            ExprLayout el = layoutExprNode(fe.getExpr(), shape, fx, fy, fh, rc, null, null, allSlots, exprSnaps);
+                            floatingExprLayouts.add(new FloatingExprLayout(fe, el));
+                        }
                     }
                 }
-                for (FloatingExpr fe : document.getFloatingExprs()) {
-                    if (fe.getExpr() != null) {
-                        int fx = (int) Math.round(fe.getX());
-                        int fy = (int) Math.round(fe.getY());
-                        int fh = computeExprHeight(fe.getExpr());
-                        ParamSlot.SlotShape shape = fe.getExpr().isBooleanExpr()
-                                ? ParamSlot.SlotShape.DIAMOND
-                                : ParamSlot.SlotShape.CAPSULE;
-                        ExprLayout el = layoutExprNode(fe.getExpr(), shape, fx, fy, fh, rc, null, null, allSlots, exprSnaps);
-                        floatingExprLayouts.add(new FloatingExprLayout(fe, el));
-                    }
-                }
+            } finally {
+                this.customDefLookup = prevLookup;
             }
             return new LayoutSnapshot(
                     threadLayouts,
+                    customDefLayouts,
                     floatingLayouts,
                     floatingExprLayouts,
                     allSlots,
@@ -800,6 +1164,7 @@ public final class BlockLayoutEngine {
             this.activeInsertPreview = null;
             this.activeLiveEditBounds = null;
             this.editingNextEmptyExpr = false;
+            this.activeLoopVars.clear();
         }
     }
 
@@ -812,6 +1177,95 @@ public final class BlockLayoutEngine {
         Rect capBounds = new Rect(0, 0, Math.min(116, Math.max(48, hatW - 24)), HAT_CAP_HEIGHT);
         Rect headerBounds = new Rect(0, headerY, hatW, row.finalRowH);
         return new ThreadLayout(thread, capBounds, headerBounds, row.labels, row.slots, row.exprLayouts, Collections.<BlockLayout>emptyList());
+    }
+
+    public CustomDefLayout layoutCustomDefPreview(EditorCustomDef customDef, IRenderContext rc) {
+        int headerY = HAT_CAP_HEIGHT;
+        RowBuilder row = new RowBuilder(rc, null, null, customDef, 0, HAT_HEADER_HEIGHT, MIN_BLOCK_WIDTH, false);
+        populateCustomDefRow(row, customDef);
+        row.layoutAt(headerY, null, null);
+        int hatW = Math.max(MIN_BLOCK_WIDTH, row.finalWidth);
+        Rect capBounds = new Rect(0, 0, Math.min(116, Math.max(44, hatW - 20)), HAT_CAP_HEIGHT);
+        Rect headerBounds = new Rect(0, headerY, hatW, row.finalRowH);
+        return new CustomDefLayout(customDef, capBounds, headerBounds, row.labels, row.slots, Collections.<BlockLayout>emptyList());
+    }
+
+    private CustomDefLayout layoutCustomDef(
+            final EditorCustomDef customDef,
+            IRenderContext rc,
+            List<ParamSlot> allSlots,
+            List<SnapTarget> stmtSnaps,
+            List<SnapTarget> exprSnaps
+    ) {
+        int x = (int) Math.round(customDef.getX());
+        int y = (int) Math.round(customDef.getY());
+        int headerY = y + HAT_CAP_HEIGHT;
+
+        RowBuilder row = new RowBuilder(rc, null, null, customDef, x, HAT_HEADER_HEIGHT, MIN_BLOCK_WIDTH, true);
+        populateCustomDefRow(row, customDef);
+        row.layoutAt(headerY, allSlots, exprSnaps);
+
+        int hatW = Math.max(MIN_BLOCK_WIDTH, row.finalWidth);
+        Rect capBounds = new Rect(x, y, Math.min(116, Math.max(44, hatW - 20)), HAT_CAP_HEIGHT);
+        Rect headerBounds = new Rect(x, headerY, hatW, row.finalRowH);
+        registerSlots(row.slots, allSlots, exprSnaps);
+
+        List<String> addedParams = customDef.getParamNames();
+        activeLoopVars.addAll(addedParams);
+        List<BlockLayout> blockLayouts = new ArrayList<BlockLayout>();
+        try {
+            int bodyStartY = headerBounds.bottom() + BLOCK_GAP;
+            layoutBlockList(
+                    null,
+                    null,
+                    null,
+                    customDef.getBody(),
+                    x,
+                    bodyStartY,
+                    MIN_BLOCK_WIDTH,
+                    rc,
+                    blockLayouts,
+                    allSlots,
+                    stmtSnaps,
+                    exprSnaps
+            );
+        } finally {
+            for (int i = 0; i < addedParams.size(); i++) {
+                if (!activeLoopVars.isEmpty()) {
+                    activeLoopVars.remove(activeLoopVars.size() - 1);
+                }
+            }
+        }
+        return new CustomDefLayout(customDef, capBounds, headerBounds, row.labels, row.slots, blockLayouts);
+    }
+
+    private void populateCustomDefRow(RowBuilder row, final EditorCustomDef customDef) {
+        List<CustomBlockPart> parts = customDef.getSignatureParts();
+        if (parts.isEmpty()) {
+            row.addLabel(customDef.getName(), 0xFFFFFFFF);
+            return;
+        }
+        for (int i = 0; i < parts.size(); i++) {
+            final int partIdx = i;
+            CustomBlockPart part = parts.get(i);
+            if (part.getKind() == CustomBlockPart.Kind.PARAM) {
+                row.addLocalVarSourceChip(
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                List<CustomBlockPart> list = customDef.getSignatureParts();
+                                return partIdx < list.size() ? list.get(partIdx).getText() : "p";
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) {
+                                customDef.renameParam(partIdx, value);
+                            }
+                        }
+                );
+            } else {
+                row.addLabel(part.getText(), 0xFFFFFFFF);
+            }
+        }
     }
 
     public List<BlockLayout> layoutDragBlock(EditorBlock block, IRenderContext rc) {
@@ -937,25 +1391,26 @@ public final class BlockLayoutEngine {
 
     private void populateThreadRow(RowBuilder row, final EditorThread thread) {
         row.addLabel("on", 0xFFFDE68A);
-        row.addCycleChip(
+        row.addDropdownChip(
+                com.macroblocks.core.ir.InfoCatalog.getTriggerTypeOptions(),
                 new ParamSlot.StringGetter() {
                     @Override
                     public String get() {
                         return thread.getTriggerType().name();
                     }
                 },
-                new ParamSlot.ActionCallback() {
+                new ParamSlot.StringSetter() {
                     @Override
-                    public void run() {
-                        TriggerType[] vals = TriggerType.values();
-                        thread.setTriggerType(vals[(thread.getTriggerType().ordinal() + 1) % vals.length]);
+                    public void set(String value) {
+                        if (value != null && !value.isEmpty()) {
+                            thread.setTriggerType(TriggerType.valueOf(value));
+                        }
                     }
                 }
         );
 
         if (thread.getTriggerType() == TriggerType.HOTKEY) {
-            row.addTextChip(
-                    ParamSlot.ParamKind.TEXT,
+            row.addKeyCaptureChip(
                     new ParamSlot.StringGetter() {
                         @Override
                         public String get() {
@@ -1003,18 +1458,20 @@ public final class BlockLayoutEngine {
             );
         }
 
-        row.addCycleChip(
+        row.addDropdownChip(
+                com.macroblocks.core.ir.InfoCatalog.getReentryPolicyOptions(),
                 new ParamSlot.StringGetter() {
                     @Override
                     public String get() {
                         return thread.getReentryPolicy().name();
                     }
                 },
-                new ParamSlot.ActionCallback() {
+                new ParamSlot.StringSetter() {
                     @Override
-                    public void run() {
-                        ReentryPolicy[] vals = ReentryPolicy.values();
-                        thread.setReentryPolicy(vals[(thread.getReentryPolicy().ordinal() + 1) % vals.length]);
+                    public void set(String value) {
+                        if (value != null && !value.isEmpty()) {
+                            thread.setReentryPolicy(ReentryPolicy.valueOf(value));
+                        }
                     }
                 }
         );
@@ -1194,20 +1651,35 @@ public final class BlockLayoutEngine {
         int innerX = x + C_SPINE_WIDTH;
         int doStartY = headerBounds.bottom() + BLOCK_GAP;
         List<BlockLayout> childDoLayouts = new ArrayList<BlockLayout>();
-        int doHeight = layoutBlockList(
-                ownerThread,
-                ownerFloatingStack,
-                block,
-                block.getDoBlocks(),
-                innerX,
-                doStartY,
-                MIN_BLOCK_WIDTH,
-                rc,
-                childDoLayouts,
-                allSlots,
-                stmtSnaps,
-                exprSnaps
-        );
+        boolean pushedLoopVar = false;
+        if (block.getOp() == BlockOp.FOR) {
+            String lv = (block.getVarName() == null || block.getVarName().trim().isEmpty())
+                    ? "i"
+                    : block.getVarName().trim();
+            activeLoopVars.add(lv);
+            pushedLoopVar = true;
+        }
+        int doHeight;
+        try {
+            doHeight = layoutBlockList(
+                    ownerThread,
+                    ownerFloatingStack,
+                    block,
+                    block.getDoBlocks(),
+                    innerX,
+                    doStartY,
+                    MIN_BLOCK_WIDTH,
+                    rc,
+                    childDoLayouts,
+                    allSlots,
+                    stmtSnaps,
+                    exprSnaps
+            );
+        } finally {
+            if (pushedLoopVar && !activeLoopVars.isEmpty()) {
+                activeLoopVars.remove(activeLoopVars.size() - 1);
+            }
+        }
         int effectiveDoH = Math.max(EMPTY_C_BODY_HEIGHT, doHeight);
         int curBottom = doStartY + effectiveDoH;
 
@@ -1256,6 +1728,14 @@ public final class BlockLayoutEngine {
                 maxChild = Math.max(maxChild, EXPR_BASE_HEIGHT);
             }
         }
+        if (expr.getOp() == ExprOp.CONCAT) {
+            maxChild = Math.max(maxChild, EXPR_BASE_HEIGHT);
+            for (EditorExpr p : expr.getParts()) {
+                if (p != null) {
+                    maxChild = Math.max(maxChild, computeExprHeight(p));
+                }
+            }
+        }
         if (maxChild == 0) {
             return EXPR_BASE_HEIGHT;
         }
@@ -1275,6 +1755,7 @@ public final class BlockLayoutEngine {
             case GET_PLAYER_HUNGER:
             case IS_GUI_OPEN:
             case IS_WINDOW_FOCUSED:
+            case INFO_BARITONE_RUNNING:
                 return false;
             default:
                 return true;
@@ -1333,7 +1814,10 @@ public final class BlockLayoutEngine {
         int border = brightenOrDarkenBorder(fill);
         int chamfer = Math.max(2, Math.min((h - 2) / 2, (h + 1) / 3));
         int pad = actualShape == ParamSlot.SlotShape.DIAMOND ? (chamfer + 4) : Math.max(7, (h / 2) / 2 + 3);
-        int cursorX = x + pad;
+        int leftPad = (actualShape == ParamSlot.SlotShape.CAPSULE && expr.getOp() == ExprOp.MATH_UNARY)
+                ? Math.max(pad, h / 2 + 1)
+                : pad;
+        int cursorX = x + leftPad;
         final int textColor = 0xFFF8FAFC;
         boolean editingSelf = (allSlots != null && activeLiveEdit != null && activeLiveEdit.targetExpr == expr);
 
@@ -1389,10 +1873,15 @@ public final class BlockLayoutEngine {
                 return new ExprLayout(expr, new Rect(x, y, w, h), ParamSlot.SlotShape.CAPSULE, fill, EMPTY_SLOT_BORDER, labels, children, ownSlots);
             }
             case GET_VAR: {
+                String varNameRaw = (expr.getName() == null || expr.getName().isEmpty()) ? "var" : expr.getName();
+                boolean isYellowLoop = expr.isLocalLoopVar()
+                        || (expr.getName() != null && activeLoopVars.contains(expr.getName()));
+                int varFill = isYellowLoop ? 0xFFD97706 : fill;
+                int varBorder = isYellowLoop ? brightenOrDarkenBorder(varFill) : border;
                 if (editingSelf) {
                     String txt = activeLiveEdit.liveText;
                     int w = Math.max(28, rc.measureTextWidth(txt) + pad * 2);
-                    int eFill = activeLiveEdit.invalidInput ? 0xFFDC2626 : fill;
+                    int eFill = activeLiveEdit.invalidInput ? 0xFFDC2626 : varFill;
                     int eBorder = activeLiveEdit.invalidInput ? 0xFFFCA5A5 : 0xFF38BDF8;
                     ExprLayout el = new ExprLayout(expr, new Rect(x, y, w, h), ParamSlot.SlotShape.CAPSULE, eFill, eBorder, labels, children, ownSlots);
                     el.editingLive = true;
@@ -1405,10 +1894,9 @@ public final class BlockLayoutEngine {
                     activeLiveEditBounds = el.bounds;
                     return el;
                 }
-                String txt = (expr.getName() == null || expr.getName().isEmpty()) ? "var" : expr.getName();
-                int w = Math.max(28, rc.measureTextWidth(txt) + pad * 2);
-                labels.add(new TextSegment(x + (w - rc.measureTextWidth(txt)) / 2, textY, txt, textColor));
-                return new ExprLayout(expr, new Rect(x, y, w, h), ParamSlot.SlotShape.CAPSULE, fill, border, labels, children, ownSlots);
+                int w = Math.max(28, rc.measureTextWidth(varNameRaw) + pad * 2);
+                labels.add(new TextSegment(x + (w - rc.measureTextWidth(varNameRaw)) / 2, textY, varNameRaw, textColor));
+                return new ExprLayout(expr, new Rect(x, y, w, h), ParamSlot.SlotShape.CAPSULE, varFill, varBorder, labels, children, ownSlots);
             }
             case LIST_LENGTH: {
                 String prefix = "len";
@@ -1447,42 +1935,170 @@ public final class BlockLayoutEngine {
                 String p1 = "key";
                 labels.add(new TextSegment(cursorX, textY, p1, textColor));
                 cursorX += rc.measureTextWidth(p1) + 4;
-                String keyText = expr.getLogicalKey() == null ? LogicalKey.FORWARD.name() : expr.getLogicalKey().name();
-                int kw = Math.max(30, rc.measureTextWidth(keyText) + 10);
-                int kh = EXPR_BASE_HEIGHT;
-                int ky = y + (h - kh) / 2;
-                ParamSlot keySlot = new ParamSlot(
-                        new Rect(cursorX, ky, kw, kh),
-                        ParamSlot.ParamKind.ENUM_CYCLE,
-                        ParamSlot.SlotShape.RECT,
-                        ownerThread,
-                        ownerBlock,
+                cursorX = addKeyCaptureSlot(
+                        expr,
                         new ParamSlot.StringGetter() {
                             @Override
                             public String get() {
-                                return expr.getLogicalKey() == null ? LogicalKey.FORWARD.name() : expr.getLogicalKey().name();
+                                if (expr.getKeyCombo() != null && !expr.getKeyCombo().trim().isEmpty()) {
+                                    return expr.getKeyCombo();
+                                }
+                                if (expr.getLogicalKey() != null) {
+                                    return expr.getLogicalKey().name();
+                                }
+                                return "W";
                             }
                         },
-                        null,
-                        null,
-                        null,
-                        new ParamSlot.ActionCallback() {
+                        new ParamSlot.StringSetter() {
                             @Override
-                            public void run() {
-                                LogicalKey[] keys = LogicalKey.values();
-                                LogicalKey cur = expr.getLogicalKey() == null ? LogicalKey.FORWARD : expr.getLogicalKey();
-                                expr.setLogicalKey(keys[(cur.ordinal() + 1) % keys.length]);
+                            public void set(String value) {
+                                expr.setKeyCombo(value);
+                                expr.setLogicalKey(null);
                             }
-                        }
+                        },
+                        cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots
                 );
-                ownSlots.add(keySlot);
-                if (allSlots != null) {
-                    allSlots.add(keySlot);
-                }
-                cursorX += kw + 4;
                 String p2 = "down";
                 labels.add(new TextSegment(cursorX, textY, p2, textColor));
                 cursorX += rc.measureTextWidth(p2);
+                break;
+            }
+            case INFO_PLAYER:
+            case INFO_NAV:
+            case INFO_PLAYER_STATE:
+            case INFO_HAND:
+            case INFO_WORLD:
+            case INFO_CLIENT_STATE: {
+                String prefix = aggregatedPrefix(expr.getOp());
+                labels.add(new TextSegment(cursorX, textY, prefix, textColor));
+                cursorX += rc.measureTextWidth(prefix) + 4;
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_EFFECT: {
+                String p1 = "effect";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getItemIdExpr(), ParamSlot.SlotShape.CAPSULE, false, GameIdCategory.EFFECT, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getItemIdExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setItemIdExpr(c); } });
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_HAS_EFFECT: {
+                String p1 = "has effect";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getItemIdExpr(), ParamSlot.SlotShape.CAPSULE, false, GameIdCategory.EFFECT, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getItemIdExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setItemIdExpr(c); } });
+                cursorX -= 4;
+                break;
+            }
+            case INFO_ARMOR: {
+                String p1 = "armor";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addSecondaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_SLOT: {
+                String p1 = "slot";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addSecondaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX = addNestedExprSlot(expr.getIndexExpr(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getIndexExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setIndexExpr(c); } });
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_ITEM: {
+                String p1 = "item";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getItemIdExpr(), ParamSlot.SlotShape.CAPSULE, false, GameIdCategory.ITEM, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getItemIdExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setItemIdExpr(c); } });
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_TARGET: {
+                String p1 = "target";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                String p2 = "距离";
+                labels.add(new TextSegment(cursorX, textY, p2, textColor));
+                cursorX += rc.measureTextWidth(p2) + 4;
+                cursorX = addNestedExprSlot(expr.getMaxDistanceExpr(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getMaxDistanceExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setMaxDistanceExpr(c); } });
+                cursorX -= 4;
+                break;
+            }
+            case INFO_BLOCK_AT: {
+                String p1 = "block at";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_BLOCK_STATE: {
+                String p1 = "block at";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
+                String p2 = "is";
+                labels.add(new TextSegment(cursorX, textY, p2, textColor));
+                cursorX += rc.measureTextWidth(p2) + 4;
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_FIND_BLOCK: {
+                String p1 = "find block";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getItemIdExpr(), ParamSlot.SlotShape.CAPSULE, false, GameIdCategory.BLOCK, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getItemIdExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setItemIdExpr(c); } });
+                String p2 = "半径";
+                labels.add(new TextSegment(cursorX, textY, p2, textColor));
+                cursorX += rc.measureTextWidth(p2) + 4;
+                cursorX = addNestedExprSlot(expr.getMaxDistanceExpr(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getMaxDistanceExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setMaxDistanceExpr(c); } });
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
+                break;
+            }
+            case INFO_NEAREST_ENTITY:
+            case INFO_NEAREST_ENTITY_STATE: {
+                String p1 = "nearest";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addSecondaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                String p2 = "半径";
+                labels.add(new TextSegment(cursorX, textY, p2, textColor));
+                cursorX += rc.measureTextWidth(p2) + 4;
+                cursorX = addNestedExprSlot(expr.getMaxDistanceExpr(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getMaxDistanceExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setMaxDistanceExpr(c); } });
+                cursorX = addPrimaryInfoDropdown(expr, cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots);
+                cursorX -= 4;
                 break;
             }
             case CONST_VEC3: {
@@ -1501,12 +2117,120 @@ public final class BlockLayoutEngine {
                 cursorX -= 4;
                 break;
             }
+            case RANDOM_RANGE: {
+                String p1 = "random";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
+                String p2 = "to";
+                labels.add(new TextSegment(cursorX, textY, p2, textColor));
+                cursorX += rc.measureTextWidth(p2) + 4;
+                cursorX = addNestedExprSlot(expr.getRight(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getRight(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setRight(c); } });
+                cursorX -= 4;
+                break;
+            }
+            case MIN:
+            case MAX: {
+                String p1 = expr.getOp() == ExprOp.MIN ? "min of" : "max of";
+                labels.add(new TextSegment(cursorX, textY, p1, textColor));
+                cursorX += rc.measureTextWidth(p1) + 4;
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
+                String p2 = "and";
+                labels.add(new TextSegment(cursorX, textY, p2, textColor));
+                cursorX += rc.measureTextWidth(p2) + 4;
+                cursorX = addNestedExprSlot(expr.getRight(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getRight(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setRight(c); } });
+                cursorX -= 4;
+                break;
+            }
+            case MATH_UNARY: {
+                cursorX = addDropdownSlot(
+                        expr,
+                        com.macroblocks.core.ir.InfoCatalog.getMathUnaryOptions(),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String cur = expr.getInfoProp();
+                                return (cur == null || cur.isEmpty()) ? "ABS" : cur;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) {
+                                expr.setInfoProp(value);
+                            }
+                        },
+                        cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots
+                );
+                String p2 = "of";
+                labels.add(new TextSegment(cursorX, textY, p2, textColor));
+                cursorX += rc.measureTextWidth(p2) + 4;
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
+                cursorX -= 4;
+                break;
+            }
+            case VEC3_UNARY: {
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
+                cursorX = addDropdownSlot(
+                        expr,
+                        com.macroblocks.core.ir.InfoCatalog.getVec3UnaryOptions(),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String cur = expr.getInfoProp();
+                                return (cur == null || cur.isEmpty()) ? "LENGTH" : cur;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) {
+                                expr.setInfoProp(value);
+                            }
+                        },
+                        cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots
+                );
+                cursorX -= 4;
+                break;
+            }
+            case VEC3_BINARY: {
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
+                cursorX = addDropdownSlot(
+                        expr,
+                        com.macroblocks.core.ir.InfoCatalog.getVec3BinaryOptions(),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String cur = expr.getInfoProp();
+                                return (cur == null || cur.isEmpty()) ? "DOT" : cur;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) {
+                                expr.setInfoProp(value);
+                            }
+                        },
+                        cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots
+                );
+                cursorX = addNestedExprSlot(expr.getRight(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getRight(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setRight(c); } });
+                cursorX -= 4;
+                break;
+            }
             case FIND_HOTBAR_SLOT:
             case FIND_INVENTORY_SLOT: {
                 String lbl = expr.getOp() == ExprOp.FIND_HOTBAR_SLOT ? "hotbar" : "inv";
                 labels.add(new TextSegment(cursorX, textY, lbl, textColor));
                 cursorX += rc.measureTextWidth(lbl) + 4;
-                cursorX = addNestedExprSlot(expr.getItemIdExpr(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                cursorX = addNestedExprSlot(expr.getItemIdExpr(), ParamSlot.SlotShape.CAPSULE, false, GameIdCategory.ITEM, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
                         new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getItemIdExpr(); } },
                         new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setItemIdExpr(c); } });
                 cursorX -= 4;
@@ -1546,15 +2270,68 @@ public final class BlockLayoutEngine {
                 cursorX -= 4;
                 break;
             }
+            case CONCAT: {
+                final List<EditorExpr> parts = expr.getParts();
+                if (parts.isEmpty()) {
+                    parts.add(expr.getLeft() != null ? expr.getLeft() : EditorExpr.string(""));
+                    parts.add(expr.getRight() != null ? expr.getRight() : EditorExpr.string(""));
+                }
+                String prefix = "text";
+                labels.add(new TextSegment(cursorX, textY, prefix, textColor));
+                cursorX += rc.measureTextWidth(prefix) + 4;
+                for (int idx = 0; idx < parts.size(); idx++) {
+                    final int partIndex = idx;
+                    cursorX = addNestedExprSlot(
+                            parts.get(partIndex),
+                            ParamSlot.SlotShape.CAPSULE,
+                            true,
+                            GameIdCategory.NONE,
+                            cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                            new ParamSlot.ExprGetter() {
+                                @Override public EditorExpr get() {
+                                    return partIndex < parts.size() ? parts.get(partIndex) : null;
+                                }
+                            },
+                            new ParamSlot.ExprSetter() {
+                                @Override public void set(EditorExpr c) {
+                                    if (partIndex < parts.size()) {
+                                        parts.set(partIndex, c);
+                                    }
+                                }
+                            }
+                    );
+                }
+                if (parts.size() > 2) {
+                    cursorX = addCompactActionSlot(
+                            expr, "-",
+                            new ParamSlot.ActionCallback() {
+                                @Override public void run() {
+                                    if (parts.size() > 2) {
+                                        parts.remove(parts.size() - 1);
+                                    }
+                                }
+                            },
+                            cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots
+                    );
+                }
+                cursorX = addCompactActionSlot(
+                        expr, "+",
+                        new ParamSlot.ActionCallback() {
+                            @Override public void run() {
+                                parts.add(EditorExpr.string(""));
+                            }
+                        },
+                        cursorX, y, h, rc, ownerThread, ownerBlock, ownSlots, allSlots
+                );
+                cursorX -= 4;
+                break;
+            }
             case ADD:
             case SUB:
             case MUL:
             case DIV:
             case MOD:
             case POW:
-            case MIN:
-            case MAX:
-            case CONCAT:
             case VEC3_ADD:
             case VEC3_SUB:
             case VEC3_SCALE:
@@ -1572,16 +2349,19 @@ public final class BlockLayoutEngine {
                 boolean isComparison = expr.getOp() == ExprOp.EQ || expr.getOp() == ExprOp.NEQ
                         || expr.getOp() == ExprOp.LT || expr.getOp() == ExprOp.LTE
                         || expr.getOp() == ExprOp.GT || expr.getOp() == ExprOp.GTE;
+                boolean isEq = expr.getOp() == ExprOp.EQ || expr.getOp() == ExprOp.NEQ;
+                GameIdCategory leftGameIdCat = isEq ? inferSiblingGameIdCategory(expr.getRight()) : GameIdCategory.NONE;
+                GameIdCategory rightGameIdCat = isEq ? inferSiblingGameIdCategory(expr.getLeft()) : GameIdCategory.NONE;
                 ParamSlot.SlotShape childShape = boolLogic
                         ? ParamSlot.SlotShape.DIAMOND
                         : ParamSlot.SlotShape.CAPSULE;
-                cursorX = addNestedExprSlot(expr.getLeft(), childShape, isComparison, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                cursorX = addNestedExprSlot(expr.getLeft(), childShape, isComparison, leftGameIdCat, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
                         new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
                         new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
                 String opSym = binaryLabel(expr.getOp());
                 labels.add(new TextSegment(cursorX, textY, opSym, textColor));
                 cursorX += rc.measureTextWidth(opSym) + 4;
-                cursorX = addNestedExprSlot(expr.getRight(), childShape, isComparison, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                cursorX = addNestedExprSlot(expr.getRight(), childShape, isComparison, rightGameIdCat, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
                         new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getRight(); } },
                         new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setRight(c); } });
                 cursorX -= 4;
@@ -1596,8 +2376,233 @@ public final class BlockLayoutEngine {
         }
 
         int minW = actualShape == ParamSlot.SlotShape.DIAMOND ? Math.max(30, h + 14) : 28;
-        int totalW = Math.max(minW, (cursorX - x) + pad);
+        boolean endsWithDropdown = false;
+        if (actualShape == ParamSlot.SlotShape.CAPSULE && !ownSlots.isEmpty()) {
+            for (ParamSlot s : ownSlots) {
+                if ((s.getKind() == ParamSlot.ParamKind.DROPDOWN
+                        || s.getKind() == ParamSlot.ParamKind.COMPACT_ACTION)
+                        && s.getBounds().right() == cursorX) {
+                    endsWithDropdown = true;
+                    break;
+                }
+            }
+        }
+        int rightPad = endsWithDropdown ? Math.max(pad, h / 2 + 1) : pad;
+        int totalW = Math.max(minW, (cursorX - x) + rightPad);
         return new ExprLayout(expr, new Rect(x, y, totalW, h), actualShape, fill, border, labels, children, ownSlots);
+    }
+
+    private static String aggregatedPrefix(ExprOp op) {
+        switch (op) {
+            case INFO_PLAYER: return "player";
+            case INFO_NAV: return "nav";
+            case INFO_PLAYER_STATE: return "player state";
+            case INFO_HAND: return "hand";
+            case INFO_WORLD: return "world";
+            case INFO_CLIENT_STATE: return "client";
+            default: return op.name();
+        }
+    }
+
+    private int addPrimaryInfoDropdown(
+            final EditorExpr expr,
+            int cursorX,
+            int parentY,
+            int parentH,
+            IRenderContext rc,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            List<ParamSlot> ownSlots,
+            List<ParamSlot> allSlots
+    ) {
+        final List<InfoCatalog.Option> options = InfoCatalog.getPrimaryOptions(expr.getOp());
+        return addDropdownSlot(
+                expr,
+                options,
+                new ParamSlot.StringGetter() {
+                    @Override
+                    public String get() {
+                        String cur = expr.getInfoProp();
+                        return (cur == null || cur.isEmpty()) ? InfoCatalog.defaultPrimaryKey(expr.getOp()) : cur;
+                    }
+                },
+                new ParamSlot.StringSetter() {
+                    @Override
+                    public void set(String value) {
+                        expr.setInfoProp(value);
+                    }
+                },
+                cursorX, parentY, parentH, rc, ownerThread, ownerBlock, ownSlots, allSlots
+        );
+    }
+
+    private int addSecondaryInfoDropdown(
+            final EditorExpr expr,
+            int cursorX,
+            int parentY,
+            int parentH,
+            IRenderContext rc,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            List<ParamSlot> ownSlots,
+            List<ParamSlot> allSlots
+    ) {
+        final List<InfoCatalog.Option> options = InfoCatalog.getSecondaryOptions(expr.getOp());
+        return addDropdownSlot(
+                expr,
+                options,
+                new ParamSlot.StringGetter() {
+                    @Override
+                    public String get() {
+                        String cur = expr.getInfoTarget();
+                        return (cur == null || cur.isEmpty()) ? InfoCatalog.defaultSecondaryKey(expr.getOp()) : cur;
+                    }
+                },
+                new ParamSlot.StringSetter() {
+                    @Override
+                    public void set(String value) {
+                        expr.setInfoTarget(value);
+                    }
+                },
+                cursorX, parentY, parentH, rc, ownerThread, ownerBlock, ownSlots, allSlots
+        );
+    }
+
+    private int addDropdownSlot(
+            final EditorExpr ownerExpr,
+            final List<InfoCatalog.Option> options,
+            final ParamSlot.StringGetter getter,
+            final ParamSlot.StringSetter setter,
+            int cursorX,
+            int parentY,
+            int parentH,
+            IRenderContext rc,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            List<ParamSlot> ownSlots,
+            List<ParamSlot> allSlots
+    ) {
+        int slotIdx = ownSlots.size();
+        InfoCatalog.Option current = InfoCatalog.findOption(options, getter.get());
+        boolean hasBadge = current != null && current.badge != InfoCatalog.BadgeKind.ENUM;
+        String label = current == null ? "..." : current.label;
+        int w = Math.max(32, 3 + (hasBadge ? 13 : 0) + rc.measureTextWidth(label) + 4 + 5 + 4);
+        int ch = EXPR_BASE_HEIGHT;
+        int cy = parentY + (parentH - ch) / 2;
+        ParamSlot slot = new ParamSlot(
+                new Rect(cursorX, cy, w, ch),
+                ParamSlot.ParamKind.DROPDOWN,
+                ParamSlot.SlotShape.RECT,
+                false,
+                false,
+                ownerThread,
+                ownerBlock,
+                ownerExpr,
+                slotIdx,
+                false,
+                getter,
+                setter,
+                null,
+                null,
+                null,
+                options,
+                current == null ? InfoCatalog.BadgeKind.ENUM : current.badge
+        );
+        ownSlots.add(slot);
+        if (allSlots != null) {
+            allSlots.add(slot);
+        }
+        return cursorX + w + 4;
+    }
+
+    private int addCompactActionSlot(
+            final EditorExpr ownerExpr,
+            final String symbol,
+            final ParamSlot.ActionCallback action,
+            int cursorX,
+            int parentY,
+            int parentH,
+            IRenderContext rc,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            List<ParamSlot> ownSlots,
+            List<ParamSlot> allSlots
+    ) {
+        int slotIdx = ownSlots.size();
+        int size = EXPR_BASE_HEIGHT;
+        int cy = parentY + (parentH - size) / 2;
+        ParamSlot slot = new ParamSlot(
+                new Rect(cursorX, cy, size, size),
+                ParamSlot.ParamKind.COMPACT_ACTION,
+                ParamSlot.SlotShape.RECT,
+                false,
+                false,
+                ownerThread,
+                ownerBlock,
+                ownerExpr,
+                slotIdx,
+                false,
+                new ParamSlot.StringGetter() {
+                    @Override public String get() { return symbol; }
+                },
+                null,
+                null,
+                null,
+                action
+        );
+        ownSlots.add(slot);
+        if (allSlots != null) {
+            allSlots.add(slot);
+        }
+        return cursorX + size + 4;
+    }
+
+    private int addKeyCaptureSlot(
+            final EditorExpr ownerExpr,
+            final ParamSlot.StringGetter getter,
+            final ParamSlot.StringSetter setter,
+            int cursorX,
+            int parentY,
+            int parentH,
+            IRenderContext rc,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            List<ParamSlot> ownSlots,
+            List<ParamSlot> allSlots
+    ) {
+        int slotIdx = ownSlots.size();
+        boolean capturing = allSlots != null
+                && activeKeyCaptureExpr == ownerExpr
+                && activeKeyCaptureSlotIndex == slotIdx;
+        String raw = getter.get();
+        String display = capturing
+                ? (activeKeyCapturePreview.isEmpty() ? "请按键..." : activeKeyCapturePreview)
+                : ((raw == null || raw.isEmpty()) ? "未设置" : raw);
+        int w = Math.max(34, rc.measureTextWidth(display) + 12);
+        int ch = EXPR_BASE_HEIGHT;
+        int cy = parentY + (parentH - ch) / 2;
+        ParamSlot slot = new ParamSlot(
+                new Rect(cursorX, cy, w, ch),
+                ParamSlot.ParamKind.KEY_CAPTURE,
+                ParamSlot.SlotShape.RECT,
+                false,
+                false,
+                ownerThread,
+                ownerBlock,
+                ownerExpr,
+                slotIdx,
+                capturing,
+                getter,
+                setter,
+                null,
+                null,
+                null
+        );
+        ownSlots.add(slot);
+        if (allSlots != null) {
+            allSlots.add(slot);
+        }
+        return cursorX + w + 4;
     }
 
     private int addInlineExprTextSlot(
@@ -1663,10 +2668,78 @@ public final class BlockLayoutEngine {
         return cursorX + w + 4;
     }
 
+    private static GameIdCategory inferSiblingGameIdCategory(EditorExpr sibling) {
+        if (sibling == null) {
+            return GameIdCategory.NONE;
+        }
+        String prop = sibling.getInfoProp();
+        switch (sibling.getOp()) {
+            case INFO_HAND:
+                if ("MAIN_ITEM".equals(prop) || "OFF_ITEM".equals(prop)) {
+                    return GameIdCategory.ITEM;
+                }
+                return GameIdCategory.NONE;
+            case INFO_ARMOR:
+            case INFO_SLOT:
+                if ("ITEM_ID".equals(prop)) {
+                    return GameIdCategory.ITEM;
+                }
+                return GameIdCategory.NONE;
+            case GET_TARGETED_BLOCK:
+                return GameIdCategory.BLOCK;
+            case INFO_TARGET:
+                if ("BLOCK_ID".equals(prop)) {
+                    return GameIdCategory.BLOCK;
+                }
+                if ("ENTITY_ID".equals(prop)) {
+                    return GameIdCategory.ENTITY;
+                }
+                return GameIdCategory.NONE;
+            case INFO_BLOCK_AT:
+                if ("BLOCK_ID".equals(prop)) {
+                    return GameIdCategory.BLOCK;
+                }
+                return GameIdCategory.NONE;
+            case INFO_NEAREST_ENTITY:
+                if ("TYPE_ID".equals(prop)) {
+                    return GameIdCategory.ENTITY;
+                }
+                return GameIdCategory.NONE;
+            default:
+                return GameIdCategory.NONE;
+        }
+    }
+
     private int addNestedExprSlot(
             EditorExpr child,
             ParamSlot.SlotShape shape,
             boolean acceptsAnyExpr,
+            int cursorX,
+            int parentY,
+            int parentH,
+            IRenderContext rc,
+            EditorThread ownerThread,
+            EditorBlock ownerBlock,
+            EditorExpr ownerParentExpr,
+            List<ExprLayout> children,
+            List<ParamSlot> ownSlots,
+            List<ParamSlot> allSlots,
+            List<SnapTarget> exprSnaps,
+            ParamSlot.ExprGetter getter,
+            ParamSlot.ExprSetter setter
+    ) {
+        return addNestedExprSlot(
+                child, shape, acceptsAnyExpr, GameIdCategory.NONE,
+                cursorX, parentY, parentH, rc, ownerThread, ownerBlock,
+                ownerParentExpr, children, ownSlots, allSlots, exprSnaps, getter, setter
+        );
+    }
+
+    private int addNestedExprSlot(
+            EditorExpr child,
+            ParamSlot.SlotShape shape,
+            boolean acceptsAnyExpr,
+            GameIdCategory gameIdCategory,
             int cursorX,
             int parentY,
             int parentH,
@@ -1718,7 +2791,10 @@ public final class BlockLayoutEngine {
                 null,
                 getter,
                 setter,
-                null
+                null,
+                Collections.<InfoCatalog.Option>emptyList(),
+                InfoCatalog.BadgeKind.ENUM,
+                gameIdCategory
         );
         ownSlots.add(slot);
         if (allSlots != null) {
@@ -1800,6 +2876,7 @@ public final class BlockLayoutEngine {
             case GET_PLAYER_PITCH: return "pitch";
             case IS_GUI_OPEN: return "gui open";
             case IS_WINDOW_FOCUSED: return "focused";
+            case INFO_BARITONE_RUNNING: return "baritone 运行中";
             default: return op.name().toLowerCase();
         }
     }
@@ -1863,20 +2940,6 @@ public final class BlockLayoutEngine {
                             }
                         }
                 );
-                row.addBoolChip(
-                        new ParamSlot.StringGetter() {
-                            @Override
-                            public String get() {
-                                return block.isAutoYield() ? "yield:ON" : "yield:OFF";
-                            }
-                        },
-                        new ParamSlot.ActionCallback() {
-                            @Override
-                            public void run() {
-                                block.setAutoYield(!block.isAutoYield());
-                            }
-                        }
-                );
                 break;
             case REPEAT:
                 row.addLabel("repeat", textColor);
@@ -1892,20 +2955,6 @@ public final class BlockLayoutEngine {
                             @Override
                             public void set(EditorExpr expr) {
                                 block.setCountExpr(expr);
-                            }
-                        }
-                );
-                row.addBoolChip(
-                        new ParamSlot.StringGetter() {
-                            @Override
-                            public String get() {
-                                return block.isAutoYield() ? "yield:ON" : "yield:OFF";
-                            }
-                        },
-                        new ParamSlot.ActionCallback() {
-                            @Override
-                            public void run() {
-                                block.setAutoYield(!block.isAutoYield());
                             }
                         }
                 );
@@ -1975,20 +3024,6 @@ public final class BlockLayoutEngine {
                             }
                         }
                 );
-                row.addBoolChip(
-                        new ParamSlot.StringGetter() {
-                            @Override
-                            public String get() {
-                                return block.isAutoYield() ? "yield:ON" : "yield:OFF";
-                            }
-                        },
-                        new ParamSlot.ActionCallback() {
-                            @Override
-                            public void run() {
-                                block.setAutoYield(!block.isAutoYield());
-                            }
-                        }
-                );
                 break;
             case WAIT_TICKS:
                 row.addLabel("wait", textColor);
@@ -2029,7 +3064,8 @@ public final class BlockLayoutEngine {
                 break;
             case KEY_HOLD:
                 row.addLabel("hold key", textColor);
-                row.addCycleChip(
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.logicalKeyZhOptions(),
                         new ParamSlot.StringGetter() {
                             @Override
                             public String get() {
@@ -2037,12 +3073,10 @@ public final class BlockLayoutEngine {
                                 return k == null ? LogicalKey.FORWARD.name() : k.name();
                             }
                         },
-                        new ParamSlot.ActionCallback() {
+                        new ParamSlot.StringSetter() {
                             @Override
-                            public void run() {
-                                LogicalKey[] keys = LogicalKey.values();
-                                LogicalKey cur = block.getLogicalKey() == null ? LogicalKey.FORWARD : block.getLogicalKey();
-                                block.setLogicalKey(keys[(cur.ordinal() + 1) % keys.length]);
+                            public void set(String value) {
+                                block.setLogicalKey(LogicalKey.fromString(value));
                             }
                         }
                 );
@@ -2062,6 +3096,490 @@ public final class BlockLayoutEngine {
                             }
                         }
                 );
+                break;
+            case KEY_ACTION:
+                row.addLabel("key", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.logicalKeyZhOptions(),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                LogicalKey k = block.getLogicalKey();
+                                return k == null ? LogicalKey.FORWARD.name() : k.name();
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) {
+                                block.setLogicalKey(LogicalKey.fromString(value));
+                            }
+                        }
+                );
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.KEY_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.KEY_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case RAW_KEY:
+                row.addLabel("raw key", textColor);
+                row.addKeyCaptureChip(
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() { return block.getKeyCombo(); }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setKeyCombo(value); }
+                        }
+                );
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.RAW_KEY),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.RAW_KEY) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case MOUSE_ACTION:
+                row.addLabel("mouse", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getSecondaryOptions(BlockOp.MOUSE_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String t = block.getActionTarget();
+                                return t == null ? com.macroblocks.core.ir.ActionCatalog.defaultSecondaryKey(BlockOp.MOUSE_ACTION) : t;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionTarget(value); }
+                        }
+                );
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.MOUSE_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.MOUSE_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case MOUSE_MOVE:
+                row.addLabel("mouse move", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getYawExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setYawExpr(e); } });
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getPitchExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setPitchExpr(e); } });
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.MOUSE_MOVE),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.MOUSE_MOVE) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case LOOK_ACTION:
+                row.addLabel("look", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.LOOK_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.LOOK_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                row.addLabel("yaw", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getYawExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setYawExpr(e); } });
+                row.addLabel("pitch", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getPitchExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setPitchExpr(e); } });
+                row.addLabel("ticks", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getDurationTicksExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setDurationTicksExpr(e); } });
+                break;
+            case LOOK_AT:
+                row.addLabel("look at", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getTargetPosExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setTargetPosExpr(e); } });
+                row.addLabel("ticks", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getDurationTicksExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setDurationTicksExpr(e); } });
+                break;
+            case CAMERA_VIEW:
+                row.addLabel("camera", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.CAMERA_VIEW),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.CAMERA_VIEW) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case MOVE_SLOT:
+                row.addLabel("move slot", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.slotRegionOptions(),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                return block.getActionTarget() == null ? "PLAYER" : block.getActionTarget();
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionTarget(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getSlotExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setSlotExpr(e); } });
+                row.addLabel("->", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.slotRegionOptions(),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                return block.getSecondaryTarget() == null ? "PLAYER" : block.getSecondaryTarget();
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setSecondaryTarget(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getToSlotExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setToSlotExpr(e); } });
+                row.addLabel("数量", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getCountExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setCountExpr(e); } });
+                break;
+            case QUICK_MOVE_SLOT:
+                row.addLabel("quick move from", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.slotRegionOptions(),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                return block.getActionTarget() == null ? "CONTAINER" : block.getActionTarget();
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionTarget(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getSlotExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setSlotExpr(e); } });
+                break;
+            case HAND_ACTION:
+                row.addLabel("hand", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.HAND_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.HAND_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case INTERACT_BLOCK:
+                row.addLabel("block", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getSecondaryOptions(BlockOp.INTERACT_BLOCK),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String a = block.getActionTarget();
+                                return a == null ? com.macroblocks.core.ir.ActionCatalog.defaultSecondaryKey(BlockOp.INTERACT_BLOCK) : a;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionTarget(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getTargetPosExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setTargetPosExpr(e); } });
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.INTERACT_BLOCK),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.INTERACT_BLOCK) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case INTERACT_ENTITY:
+                row.addLabel("interact entity", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getSecondaryOptions(BlockOp.INTERACT_ENTITY),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String t = block.getActionTarget();
+                                return t == null ? com.macroblocks.core.ir.ActionCatalog.defaultSecondaryKey(BlockOp.INTERACT_ENTITY) : t;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionTarget(value); }
+                        }
+                );
+                row.addLabel("半径", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getRangeExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setRangeExpr(e); } });
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.INTERACT_ENTITY),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.INTERACT_ENTITY) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case CHAT_ACTION:
+                row.addLabel("chat", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.CHAT_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.CHAT_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getValueExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setValueExpr(e); } });
+                break;
+            case SESSION_ACTION:
+                row.addLabel("session", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.SESSION_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.SESSION_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case NOTIFY_ACTION:
+                row.addLabel("notify", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.NOTIFY_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.NOTIFY_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getValueExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setValueExpr(e); } });
+                break;
+            case PLAY_SOUND:
+                row.addLabel("play sound", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.PLAY_SOUND),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.PLAY_SOUND) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                row.addLabel("音量", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getVolumeExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setVolumeExpr(e); } });
+                row.addLabel("音调", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getPitchExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setPitchExpr(e); } });
+                break;
+            case CLIENT_ACTION:
+                row.addLabel("client", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.CLIENT_ACTION),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.CLIENT_ACTION) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case BARITONE_GOTO:
+                row.addLabel("baritone goto", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.BARITONE_GOTO),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.BARITONE_GOTO) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getTargetPosExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setTargetPosExpr(e); } });
+                break;
+            case BARITONE_MINE: {
+                final List<EditorExpr> mineTargets = block.getArgs();
+                if (mineTargets.isEmpty()) {
+                    EditorExpr first = block.getItemIdExpr() != null
+                            ? block.getItemIdExpr()
+                            : EditorExpr.string("minecraft:diamond_ore");
+                    mineTargets.add(first);
+                    block.setItemIdExpr(first);
+                }
+                row.addLabel("baritone mine", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.BARITONE_MINE),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.BARITONE_MINE) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                for (int idx = 0; idx < mineTargets.size(); idx++) {
+                    final int targetIdx = idx;
+                    row.addExprChip(ParamSlot.SlotShape.CAPSULE, GameIdCategory.BLOCK,
+                            new ParamSlot.ExprGetter() {
+                                @Override public EditorExpr get() {
+                                    return targetIdx < mineTargets.size() ? mineTargets.get(targetIdx) : null;
+                                }
+                            },
+                            new ParamSlot.ExprSetter() {
+                                @Override public void set(EditorExpr e) {
+                                    if (targetIdx < mineTargets.size()) {
+                                        mineTargets.set(targetIdx, e);
+                                        if (targetIdx == 0) {
+                                            block.setItemIdExpr(e);
+                                        }
+                                    }
+                                }
+                            });
+                }
+                if (mineTargets.size() > 1) {
+                    row.addCompactActionChip("-", new ParamSlot.ActionCallback() {
+                        @Override public void run() {
+                            if (mineTargets.size() > 1) {
+                                mineTargets.remove(mineTargets.size() - 1);
+                                block.setItemIdExpr(mineTargets.get(0));
+                            }
+                        }
+                    });
+                }
+                row.addCompactActionChip("+", new ParamSlot.ActionCallback() {
+                    @Override public void run() {
+                        mineTargets.add(EditorExpr.string(""));
+                    }
+                });
+                row.addLabel("数量", textColor);
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getCountExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setCountExpr(e); } });
+                break;
+            }
+            case BARITONE_TASK:
+                row.addLabel("baritone task", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.BARITONE_TASK),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.BARITONE_TASK) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                break;
+            case BARITONE_FOLLOW:
+                row.addLabel("baritone follow", textColor);
+                row.addDropdownChip(
+                        com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(BlockOp.BARITONE_FOLLOW),
+                        new ParamSlot.StringGetter() {
+                            @Override public String get() {
+                                String m = block.getActionMode();
+                                return m == null ? com.macroblocks.core.ir.ActionCatalog.defaultPrimaryKey(BlockOp.BARITONE_FOLLOW) : m;
+                            }
+                        },
+                        new ParamSlot.StringSetter() {
+                            @Override public void set(String value) { block.setActionMode(value); }
+                        }
+                );
+                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                        "ENTITY".equals(block.getActionMode()) ? GameIdCategory.ENTITY : GameIdCategory.NONE,
+                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getValueExpr(); } },
+                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setValueExpr(e); } });
                 break;
             case KEY_PRESS:
                 row.addLabel("press key", textColor);
@@ -2087,6 +3605,7 @@ public final class BlockLayoutEngine {
                 row.addLabel("select item", textColor);
                 row.addExprChip(
                         ParamSlot.SlotShape.CAPSULE,
+                        GameIdCategory.ITEM,
                         new ParamSlot.ExprGetter() {
                             @Override
                             public EditorExpr get() {
@@ -2341,24 +3860,56 @@ public final class BlockLayoutEngine {
                         }
                 );
                 break;
-            case CALL_CUSTOM:
-                row.addLabel("call", textColor);
-                row.addTextChip(
-                        ParamSlot.ParamKind.TEXT,
-                        new ParamSlot.StringGetter() {
-                            @Override
-                            public String get() {
-                                return block.getCustomBlockName();
+            case CALL_CUSTOM: {
+                CustomBlockDef def = customDefLookup.get(block.getCustomBlockName());
+                if (def != null && !def.getSignatureParts().isEmpty()) {
+                    int paramIdx = 0;
+                    for (CustomBlockPart part : def.getSignatureParts()) {
+                        if (part.getKind() == CustomBlockPart.Kind.PARAM) {
+                            final int argIndex = paramIdx++;
+                            while (block.getArgs().size() <= argIndex) {
+                                block.getArgs().add(EditorExpr.number(0));
                             }
-                        },
-                        new ParamSlot.StringSetter() {
-                            @Override
-                            public void set(String value) {
-                                block.setCustomBlockName(value);
-                            }
+                            row.addAnyExprChip(
+                                    ParamSlot.SlotShape.CAPSULE,
+                                    new ParamSlot.ExprGetter() {
+                                        @Override public EditorExpr get() {
+                                            return argIndex < block.getArgs().size() ? block.getArgs().get(argIndex) : null;
+                                        }
+                                    },
+                                    new ParamSlot.ExprSetter() {
+                                        @Override public void set(EditorExpr expr) {
+                                            while (block.getArgs().size() <= argIndex) {
+                                                block.getArgs().add(null);
+                                            }
+                                            block.getArgs().set(argIndex, expr);
+                                        }
+                                    }
+                            );
+                        } else {
+                            row.addLabel(part.getText(), textColor);
                         }
-                );
+                    }
+                } else {
+                    row.addLabel("call", textColor);
+                    row.addTextChip(
+                            ParamSlot.ParamKind.TEXT,
+                            new ParamSlot.StringGetter() {
+                                @Override
+                                public String get() {
+                                    return block.getCustomBlockName();
+                                }
+                            },
+                            new ParamSlot.StringSetter() {
+                                @Override
+                                public void set(String value) {
+                                    block.setCustomBlockName(value);
+                                }
+                            }
+                    );
+                }
                 break;
+            }
             case BROADCAST:
                 row.addLabel("broadcast", textColor);
                 row.addTextChip(
@@ -2395,6 +3946,24 @@ public final class BlockLayoutEngine {
                         }
                 );
                 row.addExprChip(
+                        ParamSlot.SlotShape.CAPSULE,
+                        new ParamSlot.ExprGetter() {
+                            @Override
+                            public EditorExpr get() {
+                                return block.getValueExpr();
+                            }
+                        },
+                        new ParamSlot.ExprSetter() {
+                            @Override
+                            public void set(EditorExpr expr) {
+                                block.setValueExpr(expr);
+                            }
+                        }
+                );
+                break;
+            case DISPLAY:
+                row.addLabel("display", textColor);
+                row.addAnyExprChip(
                         ParamSlot.SlotShape.CAPSULE,
                         new ParamSlot.ExprGetter() {
                             @Override
@@ -2465,6 +4034,7 @@ public final class BlockLayoutEngine {
                 row.addLabel("drop item", textColor);
                 row.addExprChip(
                         ParamSlot.SlotShape.CAPSULE,
+                        GameIdCategory.ITEM,
                         new ParamSlot.ExprGetter() {
                             @Override
                             public EditorExpr get() {

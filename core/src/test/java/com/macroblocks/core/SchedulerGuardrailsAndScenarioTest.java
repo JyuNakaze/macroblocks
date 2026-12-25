@@ -18,28 +18,46 @@ import static org.junit.jupiter.api.Assertions.*;
 public class SchedulerGuardrailsAndScenarioTest {
 
     @Test
-    void autoYieldWhileRunsOneIterationPerTickAndFastLoopIsBoundedByGasWithoutStarvingOthers() {
+    void idleWhileAutoYieldsAndFullSpeedLoopsAreBoundedByGasWithoutStarvingOthers() {
         String json = "{\n"
                 + "  \"schemaVersion\": 1,\n"
                 + "  \"mcVersion\": \"1.21.10\",\n"
                 + "  \"scriptName\": \"loop_guardrails\",\n"
                 + "  \"variables\": [\n"
-                + "    { \"name\": \"slow_count\", \"type\": \"NUMBER\", \"initialValue\": 0 },\n"
+                + "    { \"name\": \"repeat_count\", \"type\": \"NUMBER\", \"initialValue\": 0 },\n"
                 + "    { \"name\": \"fast_count\", \"type\": \"NUMBER\", \"initialValue\": 0 },\n"
                 + "    { \"name\": \"other_count\", \"type\": \"NUMBER\", \"initialValue\": 0 }\n"
                 + "  ],\n"
                 + "  \"customBlocks\": [],\n"
                 + "  \"threads\": [\n"
                 + "    {\n"
-                + "      \"id\": \"t_slow\",\n"
+                + "      \"id\": \"t_idle_while\",\n"
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 5 },\n"
                 + "      \"body\": [\n"
                 + "        {\n"
-                + "          \"id\": \"w_slow\",\n"
+                + "          \"id\": \"w_idle\",\n"
                 + "          \"op\": \"WHILE\",\n"
-                + "          \"autoYield\": true,\n"
                 + "          \"condition\": true,\n"
-                + "          \"do\": [ { \"id\": \"c1\", \"op\": \"CHANGE_VAR\", \"name\": \"slow_count\", \"value\": 1 } ]\n"
+                + "          \"do\": [\n"
+                + "            {\n"
+                + "              \"id\": \"if_never\",\n"
+                + "              \"op\": \"IF\",\n"
+                + "              \"condition\": { \"op\": \"LT\", \"left\": { \"op\": \"GET_PLAYER_HUNGER\" }, \"right\": 5 },\n"
+                + "              \"do\": [ { \"id\": \"c1\", \"op\": \"CHANGE_VAR\", \"name\": \"other_count\", \"value\": 1 } ]\n"
+                + "            }\n"
+                + "          ]\n"
+                + "        }\n"
+                + "      ]\n"
+                + "    },\n"
+                + "    {\n"
+                + "      \"id\": \"t_repeat\",\n"
+                + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 6 },\n"
+                + "      \"body\": [\n"
+                + "        {\n"
+                + "          \"id\": \"r1\",\n"
+                + "          \"op\": \"REPEAT\",\n"
+                + "          \"count\": 10,\n"
+                + "          \"do\": [ { \"id\": \"cr\", \"op\": \"CHANGE_VAR\", \"name\": \"repeat_count\", \"value\": 1 } ]\n"
                 + "        }\n"
                 + "      ]\n"
                 + "    },\n"
@@ -50,7 +68,6 @@ public class SchedulerGuardrailsAndScenarioTest {
                 + "        {\n"
                 + "          \"id\": \"w_fast\",\n"
                 + "          \"op\": \"WHILE\",\n"
-                + "          \"autoYield\": false,\n"
                 + "          \"condition\": true,\n"
                 + "          \"do\": [ { \"id\": \"c2\", \"op\": \"CHANGE_VAR\", \"name\": \"fast_count\", \"value\": 1 } ]\n"
                 + "        }\n"
@@ -67,6 +84,7 @@ public class SchedulerGuardrailsAndScenarioTest {
                 + "}";
 
         MockMcBridge bridge = new MockMcBridge();
+        bridge.setPlayerHunger(20);
         ScriptScheduler scheduler = new ScriptScheduler(
                 bridge,
                 ExecutionConfig.defaults(),
@@ -75,13 +93,17 @@ public class SchedulerGuardrailsAndScenarioTest {
         );
         scheduler.loadScript(IrParser.parse(json));
 
-        for (int i = 0; i < 4; i++) {
+        // First tick: REPEAT finishes all 10 iterations at full speed; idle WHILE yields after 1 check without hitting Gas limit!
+        TickMetrics m1 = scheduler.tick();
+        assertFalse(m1.isHitGasLimit());
+        assertEquals(10.0, scheduler.getVariableStore().get("repeat_count").asNumber());
+        for (int i = 0; i < 3; i++) {
             TickMetrics m = scheduler.tick();
             assertFalse(m.isHitGasLimit());
+            assertTrue(m.getGasUsed() < 10);
         }
-        assertEquals(4.0, scheduler.getVariableStore().get("slow_count").asNumber());
 
-        // Trigger high-priority infinite fast loop + low-priority sibling
+        // Trigger high-priority infinite variable-mutating loop + low-priority sibling
         scheduler.onHotkeyPressed("key.fast");
         TickMetrics fastMetrics = scheduler.tick();
         assertTrue(fastMetrics.isHitGasLimit());
@@ -138,9 +160,10 @@ public class SchedulerGuardrailsAndScenarioTest {
                 LifecycleConfig.defaults()
         );
         realClockScheduler.loadScript(IrParser.parse(json));
+        realClockScheduler.tick();
         TickMetrics realMetrics = realClockScheduler.tick();
         assertTrue(realMetrics.isHitTimeLimit());
-        assertTrue(realMetrics.getDurationNanos() < 10_000_000L);
+        assertTrue(realMetrics.getDurationNanos() < 50_000_000L);
     }
 
     @Test

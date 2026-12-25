@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ReentryAndLifecycleTest {
 
     @Test
-    void reentryPoliciesToggleRestartIgnoreAndParallel() {
+    void reentryPoliciesToggleRestartIgnoreLegacyParallelAndPriorityDefault() {
         String json = "{\n"
                 + "  \"schemaVersion\": 1,\n"
                 + "  \"mcVersion\": \"1.21.10\",\n"
@@ -23,18 +23,19 @@ public class ReentryAndLifecycleTest {
                 + "  \"variables\": [\n"
                 + "    { \"name\": \"restart_runs\", \"type\": \"NUMBER\", \"initialValue\": 0 },\n"
                 + "    { \"name\": \"ignore_runs\", \"type\": \"NUMBER\", \"initialValue\": 0 },\n"
-                + "    { \"name\": \"parallel_ticks\", \"type\": \"NUMBER\", \"initialValue\": 0 }\n"
+                + "    { \"name\": \"legacy_parallel_runs\", \"type\": \"NUMBER\", \"initialValue\": 0 },\n"
+                + "    { \"name\": \"chord_runs\", \"type\": \"NUMBER\", \"initialValue\": 0 }\n"
                 + "  ],\n"
                 + "  \"customBlocks\": [],\n"
                 + "  \"threads\": [\n"
                 + "    {\n"
                 + "      \"id\": \"t_toggle\",\n"
-                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"key.1\", \"reentryPolicy\": \"TOGGLE\", \"priority\": 5 },\n"
+                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"key.keyboard.1\", \"reentryPolicy\": \"TOGGLE\" },\n"
                 + "      \"body\": [ { \"id\": \"a1\", \"op\": \"WHILE\", \"autoYield\": true, \"condition\": true, \"do\": [ { \"id\": \"a2\", \"op\": \"KEY_HOLD\", \"key\": \"FORWARD\", \"ticks\": 1 } ] } ]\n"
                 + "    },\n"
                 + "    {\n"
                 + "      \"id\": \"t_restart\",\n"
-                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"key.2\", \"reentryPolicy\": \"RESTART\", \"priority\": 5 },\n"
+                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"2\", \"reentryPolicy\": \"RESTART\" },\n"
                 + "      \"body\": [\n"
                 + "        { \"id\": \"b1\", \"op\": \"CHANGE_VAR\", \"name\": \"restart_runs\", \"value\": 1 },\n"
                 + "        { \"id\": \"b2\", \"op\": \"WAIT_TICKS\", \"ticks\": 5 }\n"
@@ -42,18 +43,25 @@ public class ReentryAndLifecycleTest {
                 + "    },\n"
                 + "    {\n"
                 + "      \"id\": \"t_ignore\",\n"
-                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"key.3\", \"reentryPolicy\": \"IGNORE\", \"priority\": 5 },\n"
+                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"key.keyboard.3\", \"reentryPolicy\": \"IGNORE\" },\n"
                 + "      \"body\": [\n"
                 + "        { \"id\": \"c1\", \"op\": \"CHANGE_VAR\", \"name\": \"ignore_runs\", \"value\": 1 },\n"
                 + "        { \"id\": \"c2\", \"op\": \"WAIT_TICKS\", \"ticks\": 5 }\n"
                 + "      ]\n"
                 + "    },\n"
                 + "    {\n"
-                + "      \"id\": \"t_parallel\",\n"
-                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"key.4\", \"reentryPolicy\": \"PARALLEL\", \"priority\": 5 },\n"
+                + "      \"id\": \"t_legacy_parallel\",\n"
+                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"key.keyboard.4\", \"reentryPolicy\": \"PARALLEL\" },\n"
                 + "      \"body\": [\n"
-                + "        { \"id\": \"d1\", \"op\": \"CHANGE_VAR\", \"name\": \"parallel_ticks\", \"value\": 1 },\n"
+                + "        { \"id\": \"d1\", \"op\": \"CHANGE_VAR\", \"name\": \"legacy_parallel_runs\", \"value\": 1 },\n"
                 + "        { \"id\": \"d2\", \"op\": \"WAIT_TICKS\", \"ticks\": 5 }\n"
+                + "      ]\n"
+                + "    },\n"
+                + "    {\n"
+                + "      \"id\": \"t_chord\",\n"
+                + "      \"onStart\": { \"triggerType\": \"HOTKEY\", \"hotkey\": \"LCTRL+G\", \"reentryPolicy\": \"IGNORE\" },\n"
+                + "      \"body\": [\n"
+                + "        { \"id\": \"e1\", \"op\": \"CHANGE_VAR\", \"name\": \"chord_runs\", \"value\": 1 }\n"
                 + "      ]\n"
                 + "    }\n"
                 + "  ]\n"
@@ -66,36 +74,48 @@ public class ReentryAndLifecycleTest {
                 LifecycleConfig.defaults(),
                 () -> 0L
         );
-        scheduler.loadScript(IrParser.parse(json));
+        com.macroblocks.core.ir.ScriptIr parsed = IrParser.parse(json);
+        assertEquals(0, parsed.getThreads().get(0).getOnStart().getPriority());
+        assertEquals(com.macroblocks.core.ir.ReentryPolicy.IGNORE, parsed.getThreads().get(3).getOnStart().getReentryPolicy());
+        scheduler.loadScript(parsed);
 
-        // TOGGLE
-        scheduler.onHotkeyPressed("key.1");
+        // TOGGLE with legacy key.keyboard.1 matched by physical token "1"
+        scheduler.onHotkeyPressed("key.keyboard.1", "1");
         scheduler.tick();
         assertTrue(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
-        scheduler.onHotkeyPressed("key.1");
+        scheduler.onHotkeyPressed("key.keyboard.1", "1");
         scheduler.tick();
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
 
-        // RESTART: increments again when re-triggered mid-wait
-        scheduler.onHotkeyPressed("key.2");
+        // RESTART with physical token "2": increments again when re-triggered mid-wait
+        scheduler.onHotkeyPressed("key.keyboard.2", "2");
         scheduler.tick();
         assertEquals(1.0, scheduler.getVariableStore().get("restart_runs").asNumber());
-        scheduler.onHotkeyPressed("key.2");
+        scheduler.onHotkeyPressed("key.keyboard.2", "2");
         scheduler.tick();
         assertEquals(2.0, scheduler.getVariableStore().get("restart_runs").asNumber());
 
         // IGNORE: ignores re-trigger while active
-        scheduler.onHotkeyPressed("key.3");
+        scheduler.onHotkeyPressed("key.keyboard.3", "3");
         scheduler.tick();
-        scheduler.onHotkeyPressed("key.3");
+        scheduler.onHotkeyPressed("key.keyboard.3", "3");
         scheduler.tick();
         assertEquals(1.0, scheduler.getVariableStore().get("ignore_runs").asNumber());
 
-        // PARALLEL: spawns multiple independent instances
-        scheduler.onHotkeyPressed("key.4");
-        scheduler.onHotkeyPressed("key.4");
+        // Legacy PARALLEL falls back to IGNORE (single instance)
+        scheduler.onHotkeyPressed("key.keyboard.4", "4");
+        scheduler.onHotkeyPressed("key.keyboard.4", "4");
         scheduler.tick();
-        assertEquals(2.0, scheduler.getVariableStore().get("parallel_ticks").asNumber());
+        assertEquals(1.0, scheduler.getVariableStore().get("legacy_parallel_runs").asNumber());
+
+        // Chord hotkey LCTRL+G requires LCTRL held when G is pressed
+        scheduler.onHotkeyPressed("key.keyboard.g", "G");
+        scheduler.tick();
+        assertEquals(0.0, scheduler.getVariableStore().get("chord_runs").asNumber());
+        bridge.setPhysicalKeyDown("LCTRL", true);
+        scheduler.onHotkeyPressed("key.keyboard.g", "G");
+        scheduler.tick();
+        assertEquals(1.0, scheduler.getVariableStore().get("chord_runs").asNumber());
     }
 
     @Test

@@ -88,7 +88,9 @@ public final class CustomBlockPackager {
                 script.getScriptName(),
                 script.getVariables(),
                 new ArrayList<CustomBlockDef>(resolved.values()),
-                script.getThreads()
+                script.getThreads(),
+                script.getDisabledStacks(),
+                script.getDisabledExprs()
         );
     }
 

@@ -25,7 +25,7 @@ public class InputArbitratorAndPriorityTest {
         arbitrator.requestSmoothLook("t1", 10, 90.0f, 0.0f, 5);
         bridge.setRealKeyDown(LogicalKey.FORWARD, true);
         bridge.setPlayerMouseMovedThisTick(true);
-        arbitrator.commitTick(bridge, false);
+        arbitrator.commitTick(bridge, false, LifecycleConfig.InputArbitrationPolicy.PLAYER_FIRST);
 
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
         assertTrue(bridge.isVirtualKeyDown(LogicalKey.JUMP));
@@ -40,7 +40,7 @@ public class InputArbitratorAndPriorityTest {
         arbitrator.beginTick();
         arbitrator.requestKeyHold("t1", 10, LogicalKey.FORWARD);
         arbitrator.requestSmoothLook("t1", 10, 45.0f, 10.0f, 4);
-        arbitrator.commitTick(bridge, false);
+        arbitrator.commitTick(bridge, false, LifecycleConfig.InputArbitrationPolicy.PLAYER_FIRST);
 
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
         assertTrue(arbitrator.getLastPlayerOverriddenKeys().contains(LogicalKey.FORWARD));
@@ -75,7 +75,7 @@ public class InputArbitratorAndPriorityTest {
         ScriptScheduler scheduler = new ScriptScheduler(
                 bridge,
                 ExecutionConfig.defaults(),
-                LifecycleConfig.defaults(),
+                LifecycleConfig.builder().inputArbitrationPolicy(LifecycleConfig.InputArbitrationPolicy.PLAYER_FIRST).build(),
                 () -> 0L
         );
         scheduler.loadScript(IrParser.parse(json));
@@ -127,22 +127,61 @@ public class InputArbitratorAndPriorityTest {
         ScriptScheduler scheduler = new ScriptScheduler(
                 bridge,
                 ExecutionConfig.defaults(),
-                LifecycleConfig.defaults(),
+                LifecycleConfig.builder().inputArbitrationPolicy(LifecycleConfig.InputArbitrationPolicy.PLAYER_FIRST).build(),
                 () -> 0L
         );
         scheduler.loadScript(IrParser.parse(json));
 
         scheduler.tick();
-        assertTrue(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
-        assertFalse(bridge.isVirtualKeyDown(LogicalKey.BACK));
         assertEquals(7, bridge.getSelectedHotbarSlot());
         assertEquals("high_prio", scheduler.getInputArbitrator().getLastHotbarWinnerThreadId());
         assertEquals("high_prio", scheduler.getInputArbitrator().getLastCameraWinnerThreadId());
         assertEquals(180.0f, bridge.getLookHistory().get(0).targetYaw);
 
+        // SMOOTH_LOOK auto-waits its duration (low=2 ticks, high=3 ticks) before running KEY_HOLD
+        scheduler.tick();
+        assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
+        scheduler.tick();
+        assertTrue(bridge.isVirtualKeyDown(LogicalKey.BACK));
+        assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
+
+        // On tick 4 high_prio finishes SMOOTH_LOOK(3) and wins opposing FORWARD over low_prio
+        scheduler.tick();
+        assertTrue(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
+        assertFalse(bridge.isVirtualKeyDown(LogicalKey.BACK));
+
         // Next tick releases virtual keys cleanly when KEY_HOLD completes
         scheduler.tick();
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.BACK));
+    }
+
+    @Test
+    void defaultScriptFirstPolicySuppressesOnlyConflictingPlayerInputs() {
+        MockMcBridge bridge = new MockMcBridge();
+        InputArbitrator arbitrator = new InputArbitrator();
+
+        arbitrator.beginTick();
+        arbitrator.requestKeyHold("t1", 10, LogicalKey.FORWARD);
+        arbitrator.requestSmoothLook("t1", 10, 90.0f, 0.0f, 5);
+        bridge.setRealKeyDown(LogicalKey.BACK, true);
+        bridge.setRealKeyDown(LogicalKey.JUMP, true);
+        bridge.setPlayerMouseMovedThisTick(true);
+
+        arbitrator.commitTick(bridge, false);
+
+        assertTrue(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
+        assertTrue(bridge.isRealKeySuppressed(LogicalKey.BACK));
+        assertFalse(bridge.isRealKeySuppressed(LogicalKey.JUMP));
+        assertTrue(bridge.isScriptCameraActive());
+        assertFalse(arbitrator.wasCameraOverriddenByPlayer());
+        assertEquals(1, bridge.getLookHistory().size());
+
+        arbitrator.releaseAll(bridge);
+        assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
+        assertFalse(bridge.isRealKeySuppressed(LogicalKey.BACK));
+        assertFalse(bridge.isScriptCameraActive());
+        assertEquals(1, bridge.getRawReleaseAllCount());
+        assertEquals(1, bridge.getPathingCancelCount());
     }
 }

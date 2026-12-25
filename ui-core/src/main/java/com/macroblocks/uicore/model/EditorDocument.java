@@ -21,6 +21,7 @@ public final class EditorDocument {
     private String scriptName;
     private final List<VariableDef> variables = new ArrayList<VariableDef>();
     private final List<CustomBlockDef> customBlocks = new ArrayList<CustomBlockDef>();
+    private final List<EditorCustomDef> customDefs = new ArrayList<EditorCustomDef>();
     private final List<EditorThread> threads = new ArrayList<EditorThread>();
     private final List<FloatingStack> floatingStacks = new ArrayList<FloatingStack>();
     private final List<FloatingExpr> floatingExprs = new ArrayList<FloatingExpr>();
@@ -43,7 +44,11 @@ public final class EditorDocument {
         EditorDocument doc = new EditorDocument(ir.getScriptName(), ir.getMcVersion());
         doc.schemaVersion = ir.getSchemaVersion();
         doc.variables.addAll(ir.getVariables());
-        doc.customBlocks.addAll(ir.getCustomBlocks());
+        List<CustomBlockDef> rawCustoms = ir.getCustomBlocks();
+        for (int i = 0; i < rawCustoms.size(); i++) {
+            CustomBlockDef def = rawCustoms.get(i);
+            doc.customDefs.add(EditorCustomDef.fromCustomBlockDef(def, 32.0 + i * 340.0, 320.0));
+        }
 
         double x = 32.0;
         double y = 28.0;
@@ -82,12 +87,21 @@ public final class EditorDocument {
                 disabledExprDefs.add(fe.toFloatingExprDef());
             }
         }
+        List<CustomBlockDef> mergedCustoms = new ArrayList<CustomBlockDef>();
+        for (EditorCustomDef ed : customDefs) {
+            mergedCustoms.add(ed.toCustomBlockDef());
+        }
+        for (CustomBlockDef legacy : customBlocks) {
+            if (findCustomDef(legacy.getName()) == null) {
+                mergedCustoms.add(legacy);
+            }
+        }
         return new ScriptIr(
                 schemaVersion,
                 mcVersion,
                 (scriptName == null || scriptName.trim().isEmpty()) ? "untitled" : scriptName.trim(),
                 variables,
-                customBlocks,
+                mergedCustoms,
                 threadDefs,
                 disabledDefs,
                 disabledExprDefs
@@ -99,6 +113,9 @@ public final class EditorDocument {
         copy.schemaVersion = schemaVersion;
         copy.variables.addAll(variables);
         copy.customBlocks.addAll(customBlocks);
+        for (EditorCustomDef ed : customDefs) {
+            copy.customDefs.add(ed.deepCopy(false));
+        }
         for (EditorThread t : threads) {
             copy.threads.add(t.deepCopy(false));
         }
@@ -137,6 +154,37 @@ public final class EditorDocument {
 
     public List<CustomBlockDef> getCustomBlocks() {
         return customBlocks;
+    }
+
+    public List<EditorCustomDef> getCustomDefs() {
+        return customDefs;
+    }
+
+    public EditorCustomDef findCustomDef(String name) {
+        if (name == null) {
+            return null;
+        }
+        for (EditorCustomDef def : customDefs) {
+            if (name.equals(def.getName())) {
+                return def;
+            }
+        }
+        return null;
+    }
+
+    public CustomBlockDef findCustomBlockDef(String name) {
+        EditorCustomDef ed = findCustomDef(name);
+        if (ed != null) {
+            return ed.toCustomBlockDef();
+        }
+        if (name != null) {
+            for (CustomBlockDef def : customBlocks) {
+                if (name.equals(def.getName())) {
+                    return def;
+                }
+            }
+        }
+        return null;
     }
 
     public List<EditorThread> getThreads() {

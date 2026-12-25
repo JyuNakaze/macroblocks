@@ -2,6 +2,10 @@ package com.macroblocks.core.ir;
 
 import com.macroblocks.core.bridge.LogicalKey;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 /**
  * Immutable expression AST node.
  */
@@ -12,6 +16,7 @@ public final class ExprNode {
     private final String stringValue;
     private final String name;
     private final LogicalKey logicalKey;
+    private final String keyCombo;
     private final ExprNode left;
     private final ExprNode right;
     private final ExprNode xExpr;
@@ -20,6 +25,9 @@ public final class ExprNode {
     private final ExprNode indexExpr;
     private final ExprNode itemIdExpr;
     private final ExprNode maxDistanceExpr;
+    private final String infoProp;
+    private final String infoTarget;
+    private final List<ExprNode> parts;
 
     private ExprNode(Builder builder) {
         this.op = builder.op;
@@ -28,6 +36,7 @@ public final class ExprNode {
         this.stringValue = builder.stringValue;
         this.name = builder.name;
         this.logicalKey = builder.logicalKey;
+        this.keyCombo = builder.keyCombo;
         this.left = builder.left;
         this.right = builder.right;
         this.xExpr = builder.xExpr;
@@ -36,6 +45,11 @@ public final class ExprNode {
         this.indexExpr = builder.indexExpr;
         this.itemIdExpr = builder.itemIdExpr;
         this.maxDistanceExpr = builder.maxDistanceExpr;
+        this.infoProp = builder.infoProp;
+        this.infoTarget = builder.infoTarget;
+        this.parts = builder.parts == null || builder.parts.isEmpty()
+                ? Collections.<ExprNode>emptyList()
+                : Collections.unmodifiableList(new ArrayList<ExprNode>(builder.parts));
     }
 
     public ExprOp getOp() {
@@ -60,6 +74,10 @@ public final class ExprNode {
 
     public LogicalKey getLogicalKey() {
         return logicalKey;
+    }
+
+    public String getKeyCombo() {
+        return keyCombo;
     }
 
     public ExprNode getLeft() {
@@ -94,6 +112,18 @@ public final class ExprNode {
         return maxDistanceExpr;
     }
 
+    public String getInfoProp() {
+        return infoProp;
+    }
+
+    public String getInfoTarget() {
+        return infoTarget;
+    }
+
+    public List<ExprNode> getParts() {
+        return parts;
+    }
+
     public static Builder builder(ExprOp op) {
         return new Builder(op);
     }
@@ -105,6 +135,7 @@ public final class ExprNode {
         private String stringValue;
         private String name;
         private LogicalKey logicalKey;
+        private String keyCombo;
         private ExprNode left;
         private ExprNode right;
         private ExprNode xExpr;
@@ -113,6 +144,9 @@ public final class ExprNode {
         private ExprNode indexExpr;
         private ExprNode itemIdExpr;
         private ExprNode maxDistanceExpr;
+        private String infoProp;
+        private String infoTarget;
+        private List<ExprNode> parts;
 
         private Builder(ExprOp op) {
             this.op = op;
@@ -140,6 +174,11 @@ public final class ExprNode {
 
         public Builder logicalKey(LogicalKey logicalKey) {
             this.logicalKey = logicalKey;
+            return this;
+        }
+
+        public Builder keyCombo(String keyCombo) {
+            this.keyCombo = keyCombo;
             return this;
         }
 
@@ -180,6 +219,21 @@ public final class ExprNode {
 
         public Builder maxDistanceExpr(ExprNode maxDistanceExpr) {
             this.maxDistanceExpr = maxDistanceExpr;
+            return this;
+        }
+
+        public Builder infoProp(String infoProp) {
+            this.infoProp = infoProp;
+            return this;
+        }
+
+        public Builder infoTarget(String infoTarget) {
+            this.infoTarget = infoTarget;
+            return this;
+        }
+
+        public Builder parts(List<ExprNode> parts) {
+            this.parts = parts;
             return this;
         }
 

@@ -70,6 +70,21 @@ public final class PreflightValidator {
                         && !block.getItemIdExpr().getStringValue().trim().isEmpty()) {
                     checkConstItemId(block.getItemIdExpr(), location, blockId, bridge, issues);
                 }
+            } else if (block.getOp() == BlockOp.BARITONE_MINE) {
+                List<ExprNode> targets = !block.getArgs().isEmpty()
+                        ? block.getArgs()
+                        : (block.getItemIdExpr() != null
+                            ? java.util.Collections.singletonList(block.getItemIdExpr())
+                            : java.util.Collections.<ExprNode>emptyList());
+                for (ExprNode targetExpr : targets) {
+                    if (targetExpr != null && targetExpr.getOp() == ExprOp.CONST_STRING && targetExpr.getStringValue() != null) {
+                        for (String token : targetExpr.getStringValue().trim().split("\\s+")) {
+                            if (!token.isEmpty()) {
+                                checkConstBlockId(token, location, blockId, bridge, issues);
+                            }
+                        }
+                    }
+                }
             } else if (block.getOp() == BlockOp.CALL_CUSTOM) {
                 String name = block.getCustomBlockName();
                 boolean found = script.findCustomBlock(name) != null
@@ -119,8 +134,12 @@ public final class PreflightValidator {
             return;
         }
         ExprOp op = expr.getOp();
-        if (op == ExprOp.FIND_HOTBAR_SLOT || op == ExprOp.FIND_INVENTORY_SLOT) {
+        if (op == ExprOp.FIND_HOTBAR_SLOT || op == ExprOp.FIND_INVENTORY_SLOT || op == ExprOp.INFO_ITEM) {
             checkConstItemId(expr.getItemIdExpr(), location, blockId, bridge, issues);
+        } else if (op == ExprOp.INFO_FIND_BLOCK) {
+            if (expr.getItemIdExpr() != null && expr.getItemIdExpr().getOp() == ExprOp.CONST_STRING) {
+                checkConstBlockId(expr.getItemIdExpr().getStringValue(), location, blockId, bridge, issues);
+            }
         } else if (op == ExprOp.EQ || op == ExprOp.NEQ) {
             ExprNode left = expr.getLeft();
             ExprNode right = expr.getRight();
@@ -140,6 +159,9 @@ public final class PreflightValidator {
         validateExpr(expr.getIndexExpr(), location, blockId, bridge, issues);
         validateExpr(expr.getItemIdExpr(), location, blockId, bridge, issues);
         validateExpr(expr.getMaxDistanceExpr(), location, blockId, bridge, issues);
+        for (ExprNode part : expr.getParts()) {
+            validateExpr(part, location, blockId, bridge, issues);
+        }
     }
 
     private static void checkConstItemId(

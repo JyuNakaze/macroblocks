@@ -6,6 +6,5 @@ package com.macroblocks.core.ir;
 public enum ReentryPolicy {
     TOGGLE,
     RESTART,
-    IGNORE,
-    PARALLEL
+    IGNORE
 }

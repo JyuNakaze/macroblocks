@@ -20,6 +20,7 @@ public final class MacroConfig {
 
     private LifecycleConfig.GuiOpenBehavior guiOpenBehavior = LifecycleConfig.GuiOpenBehavior.PAUSE_WORLD_INPUTS;
     private LifecycleConfig.UnfocusedBehavior unfocusedBehavior = LifecycleConfig.UnfocusedBehavior.PAUSE;
+    private LifecycleConfig.InputArbitrationPolicy inputArbitrationPolicy = LifecycleConfig.InputArbitrationPolicy.SCRIPT_FIRST;
     private boolean stopOnWorldChangeOrDeath = true;
     private int gasBudgetPerTick = ExecutionConfig.DEFAULT_GAS_BUDGET_PER_TICK;
     private double maxTickDurationMs = 1.5;
@@ -44,6 +45,10 @@ public final class MacroConfig {
                 if (root.has("unfocusedBehavior") && root.get("unfocusedBehavior").isString()) {
                     config.unfocusedBehavior = LifecycleConfig.UnfocusedBehavior.valueOf(
                             root.get("unfocusedBehavior").asString());
+                }
+                if (root.has("inputArbitrationPolicy") && root.get("inputArbitrationPolicy").isString()) {
+                    config.inputArbitrationPolicy = LifecycleConfig.InputArbitrationPolicy.valueOf(
+                            root.get("inputArbitrationPolicy").asString());
                 }
                 if (root.has("stopOnWorldChangeOrDeath") && root.get("stopOnWorldChangeOrDeath").isBoolean()) {
                     config.stopOnWorldChangeOrDeath = root.get("stopOnWorldChangeOrDeath").asBoolean();
@@ -75,6 +80,7 @@ public final class MacroConfig {
             w.beginObject();
             w.key("guiOpenBehavior", true).writeString(guiOpenBehavior.name());
             w.key("unfocusedBehavior", false).writeString(unfocusedBehavior.name());
+            w.key("inputArbitrationPolicy", false).writeString(inputArbitrationPolicy.name());
             w.key("stopOnWorldChangeOrDeath", false).writeBoolean(stopOnWorldChangeOrDeath);
             w.key("gasBudgetPerTick", false).writeInt(gasBudgetPerTick);
             w.key("maxTickDurationMs", false).writeNumber(maxTickDurationMs);
@@ -98,6 +104,7 @@ public final class MacroConfig {
         return LifecycleConfig.builder()
                 .guiOpenBehavior(guiOpenBehavior)
                 .unfocusedBehavior(unfocusedBehavior)
+                .inputArbitrationPolicy(inputArbitrationPolicy)
                 .stopOnWorldChangeOrDeath(stopOnWorldChangeOrDeath)
                 .build();
     }
@@ -160,5 +167,15 @@ public final class MacroConfig {
 
     public void setPromptSecurityWarnings(boolean promptSecurityWarnings) {
         this.promptSecurityWarnings = promptSecurityWarnings;
+    }
+
+    public LifecycleConfig.InputArbitrationPolicy getInputArbitrationPolicy() {
+        return inputArbitrationPolicy;
+    }
+
+    public void setInputArbitrationPolicy(LifecycleConfig.InputArbitrationPolicy inputArbitrationPolicy) {
+        if (inputArbitrationPolicy != null) {
+            this.inputArbitrationPolicy = inputArbitrationPolicy;
+        }
     }
 }

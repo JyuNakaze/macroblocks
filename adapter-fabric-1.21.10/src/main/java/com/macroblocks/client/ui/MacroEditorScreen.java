@@ -5,6 +5,8 @@ import com.macroblocks.core.ir.CustomBlockDef;
 import com.macroblocks.core.ir.ScriptIr;
 import com.macroblocks.core.validation.PreflightReport;
 import com.macroblocks.uicore.editor.BlockEditorController;
+import com.macroblocks.uicore.editor.GameIdCategory;
+import com.macroblocks.uicore.editor.GameIdSuggestion;
 import com.macroblocks.uicore.editor.IEditorHost;
 import com.macroblocks.uicore.editor.UiSoundEvent;
 import net.minecraft.client.Minecraft;
@@ -133,6 +135,16 @@ public final class MacroEditorScreen extends Screen {
                         break;
                 }
             }
+
+            @Override
+            public boolean isBaritoneAvailable() {
+                return com.macroblocks.client.bridge.BaritonePathingBridge.getInstance().isAvailable();
+            }
+
+            @Override
+            public List<GameIdSuggestion> suggestGameIds(GameIdCategory category, String query, int limit) {
+                return GameIdRegistryIndex.suggest(category, query, limit);
+            }
         });
     }
 
@@ -168,6 +180,8 @@ public final class MacroEditorScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean isDoubleClick) {
+        controller.setCtrlHeld(event.hasControlDown());
+        controller.setAltHeld(event.hasAltDown());
         float s = computeUiScale();
         if (controller.mouseClicked(event.x() / s, event.y() / s, event.button())) {
             return true;
@@ -177,6 +191,8 @@ public final class MacroEditorScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        controller.setCtrlHeld(event.hasControlDown());
+        controller.setAltHeld(event.hasAltDown());
         float s = computeUiScale();
         if (controller.mouseReleased(event.x() / s, event.y() / s, event.button())) {
             return true;
@@ -186,6 +202,8 @@ public final class MacroEditorScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        controller.setCtrlHeld(event.hasControlDown());
+        controller.setAltHeld(event.hasAltDown());
         float s = computeUiScale();
         if (controller.mouseDragged(event.x() / s, event.y() / s, event.button(), dragX / s, dragY / s)) {
             return true;
@@ -233,6 +251,11 @@ public final class MacroEditorScreen extends Screen {
             }
         }
         return super.charTyped(event);
+    }
+
+    @Override
+    public boolean shouldCloseOnEsc() {
+        return false;
     }
 
     @Override

@@ -192,8 +192,25 @@ public final class IrParser {
                 }
             }
         }
+        List<CustomBlockPart> signatureParts = new ArrayList<CustomBlockPart>();
+        JsonValue sigVal = item.get("signature");
+        if (sigVal != null && sigVal.isArray()) {
+            for (JsonValue s : sigVal.asArray()) {
+                if (s.isObject()) {
+                    String kRaw = optionalString(s, "kind", "TEXT");
+                    CustomBlockPart.Kind kind = "PARAM".equalsIgnoreCase(kRaw)
+                            ? CustomBlockPart.Kind.PARAM
+                            : CustomBlockPart.Kind.TEXT;
+                    String text = optionalString(s, "text", "");
+                    signatureParts.add(new CustomBlockPart(kind, text));
+                }
+            }
+        }
+        boolean hasPos = item.has("x") && item.has("y") && !item.get("x").isNull() && !item.get("y").isNull();
+        double cx = hasPos ? optionalDouble(item, "x", 0.0) : 0.0;
+        double cy = hasPos ? optionalDouble(item, "y", 0.0) : 0.0;
         List<BlockNode> body = parseBlockList(item.get("body"));
-        return new CustomBlockDef(name, params, body);
+        return new CustomBlockDef(name, params, signatureParts, body, cx, cy, hasPos);
     }
 
     private static List<ThreadDef> parseThreads(JsonValue node) {
@@ -284,8 +301,10 @@ public final class IrParser {
         }
 
         String reentryRaw = optionalString(obj, "reentryPolicy", "IGNORE");
-        ReentryPolicy reentryPolicy = parseEnum(ReentryPolicy.class, reentryRaw, "reentryPolicy");
-        int priority = optionalInt(obj, "priority", 5);
+        ReentryPolicy reentryPolicy = "PARALLEL".equalsIgnoreCase(reentryRaw.trim())
+                ? ReentryPolicy.IGNORE
+                : parseEnum(ReentryPolicy.class, reentryRaw, "reentryPolicy");
+        int priority = optionalInt(obj, "priority", 0);
         return new OnStartConfig(triggerType, hotkey, messageName, condition, reentryPolicy, priority);
     }
 
@@ -433,6 +452,11 @@ public final class IrParser {
                 String levelRaw = optionalString(node, "level", "INFO");
                 b.logLevel(parseEnum(LogLevel.class, levelRaw, "log level"));
                 break;
+            case DISPLAY:
+                b.valueExpr(node.has("value")
+                        ? requireExprOrString(node, "value")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("").build());
+                break;
             case SEND_CHAT:
                 b.valueExpr(requireExprOrString(node, "message"));
                 break;
@@ -443,6 +467,140 @@ public final class IrParser {
                 if (node.has("itemId") && !node.get("itemId").isNull()) {
                     b.itemIdExpr(requireExprOrString(node, "itemId"));
                 }
+                break;
+            case KEY_ACTION:
+                b.logicalKey(parseLogicalKey(optionalString(node, "key", LogicalKey.FORWARD.name())));
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case RAW_KEY:
+                b.keyCombo(optionalString(node, "combo", "W"));
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case MOUSE_ACTION:
+                b.actionTarget(optionalString(node, "button", ActionCatalog.defaultSecondaryKey(op)));
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case MOUSE_MOVE:
+                b.yawExpr(node.has("x") ? requireExprOrNumber(node, "x")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                b.pitchExpr(node.has("y") ? requireExprOrNumber(node, "y")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case LOOK_ACTION:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                b.yawExpr(node.has("yaw") ? requireExprOrNumber(node, "yaw")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                b.pitchExpr(node.has("pitch") ? requireExprOrNumber(node, "pitch")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                b.durationTicksExpr(node.has("durationTicks") ? requireExprOrNumber(node, "durationTicks")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(10.0).build());
+                break;
+            case LOOK_AT:
+                b.targetPosExpr(node.has("pos") ? requireExpr(node, "pos")
+                        : ExprNode.builder(ExprOp.CONST_VEC3)
+                                .xExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .yExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .zExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .build());
+                b.durationTicksExpr(node.has("durationTicks") ? requireExprOrNumber(node, "durationTicks")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(10.0).build());
+                break;
+            case CAMERA_VIEW:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case MOVE_SLOT:
+                b.actionTarget(optionalString(node, "fromRegion", "PLAYER"));
+                b.slotExpr(node.has("fromSlot") ? requireExprOrNumber(node, "fromSlot")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                b.secondaryTarget(optionalString(node, "toRegion", "PLAYER"));
+                b.toSlotExpr(node.has("toSlot") ? requireExprOrNumber(node, "toSlot")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(9.0).build());
+                b.countExpr(node.has("count") ? requireExprOrNumber(node, "count")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(-1.0).build());
+                break;
+            case QUICK_MOVE_SLOT:
+                b.actionTarget(optionalString(node, "region", "CONTAINER"));
+                b.slotExpr(node.has("slot") ? requireExprOrNumber(node, "slot")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                break;
+            case HAND_ACTION:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case INTERACT_BLOCK:
+                b.actionTarget(optionalString(node, "action", ActionCatalog.defaultSecondaryKey(op)));
+                b.targetPosExpr(node.has("pos") ? requireExpr(node, "pos")
+                        : ExprNode.builder(ExprOp.CONST_VEC3)
+                                .xExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .yExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .zExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .build());
+                b.actionMode(optionalString(node, "face", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case INTERACT_ENTITY:
+                b.actionTarget(optionalString(node, "category", ActionCatalog.defaultSecondaryKey(op)));
+                b.rangeExpr(node.has("radius") ? requireExprOrNumber(node, "radius")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(4.5).build());
+                b.actionMode(optionalString(node, "action", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case CHAT_ACTION:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                b.valueExpr(node.has("text") ? requireExprOrString(node, "text")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("hello").build());
+                break;
+            case SESSION_ACTION:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case NOTIFY_ACTION:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                b.valueExpr(node.has("text") ? requireExprOrString(node, "text")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("hello").build());
+                break;
+            case PLAY_SOUND:
+                b.actionMode(optionalString(node, "sound", ActionCatalog.defaultPrimaryKey(op)));
+                b.volumeExpr(node.has("volume") ? requireExprOrNumber(node, "volume")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(1.0).build());
+                b.pitchExpr(node.has("pitch") ? requireExprOrNumber(node, "pitch")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(1.0).build());
+                break;
+            case CLIENT_ACTION:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case BARITONE_GOTO:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                b.targetPosExpr(node.has("pos") ? requireExpr(node, "pos")
+                        : ExprNode.builder(ExprOp.CONST_VEC3)
+                                .xExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .yExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .zExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .build());
+                break;
+            case BARITONE_MINE: {
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                List<ExprNode> targets = new ArrayList<ExprNode>();
+                if (node.has("blockIds") && node.get("blockIds").isArray()) {
+                    for (JsonValue el : node.get("blockIds").asArray()) {
+                        targets.add(parseExprOrLiteral(el));
+                    }
+                }
+                if (targets.isEmpty()) {
+                    ExprNode single = node.has("blockId") ? requireExprOrString(node, "blockId")
+                            : ExprNode.builder(ExprOp.CONST_STRING).stringValue("minecraft:diamond_ore").build();
+                    targets.add(single);
+                }
+                b.args(targets);
+                b.itemIdExpr(targets.get(0));
+                b.countExpr(node.has("count") ? requireExprOrNumber(node, "count")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(-1.0).build());
+                break;
+            }
+            case BARITONE_TASK:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                break;
+            case BARITONE_FOLLOW:
+                b.actionMode(optionalString(node, "mode", ActionCatalog.defaultPrimaryKey(op)));
+                b.valueExpr(node.has("target") ? requireExprOrString(node, "target")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("").build());
                 break;
             default:
                 throw new IrParseException("Unhandled BlockOp: " + op);
@@ -481,6 +639,25 @@ public final class IrParser {
             case LIST_LENGTH:
                 b.name(requireNonEmptyString(node, "name"));
                 break;
+            case CONCAT:
+                if (node.has("parts") && node.get("parts").isArray()) {
+                    List<ExprNode> parts = new ArrayList<ExprNode>();
+                    for (JsonValue el : node.get("parts").asArray()) {
+                        parts.add(parseExprOrLiteral(el));
+                    }
+                    b.parts(parts);
+                    if (parts.size() >= 1) {
+                        b.left(parts.get(0));
+                    }
+                    if (parts.size() >= 2) {
+                        b.right(parts.get(1));
+                    }
+                } else {
+                    ExprNode l = requireExpr(node, "left");
+                    ExprNode r = requireExpr(node, "right");
+                    b.left(l).right(r).parts(java.util.Arrays.asList(l, r));
+                }
+                break;
             case ADD:
             case SUB:
             case MUL:
@@ -489,7 +666,7 @@ public final class IrParser {
             case POW:
             case MIN:
             case MAX:
-            case CONCAT:
+            case RANDOM_RANGE:
             case VEC3_ADD:
             case VEC3_SUB:
             case VEC3_SCALE:
@@ -520,6 +697,33 @@ public final class IrParser {
             case NOT:
                 b.left(requireExprOrLeftOrValue(node));
                 break;
+            case MATH_UNARY:
+                b.infoProp(optionalString(node, "prop", "ABS"));
+                if (node.has("left") && !node.get("left").isNull()) {
+                    b.left(parseExprOrLiteral(node.get("left")));
+                } else if (node.has("value") && !node.get("value").isNull()) {
+                    b.left(parseExprOrLiteral(node.get("value")));
+                } else {
+                    b.left(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                }
+                break;
+            case VEC3_UNARY:
+                b.infoProp(optionalString(node, "prop", "LENGTH"));
+                if (node.has("left") && !node.get("left").isNull()) {
+                    b.left(parseExprOrLiteral(node.get("left")));
+                } else if (node.has("value") && !node.get("value").isNull()) {
+                    b.left(parseExprOrLiteral(node.get("value")));
+                }
+                break;
+            case VEC3_BINARY:
+                b.infoProp(optionalString(node, "prop", "DOT"));
+                if (node.has("left") && !node.get("left").isNull()) {
+                    b.left(parseExprOrLiteral(node.get("left")));
+                }
+                if (node.has("right") && !node.get("right").isNull()) {
+                    b.right(parseExprOrLiteral(node.get("right")));
+                }
+                break;
             case FIND_HOTBAR_SLOT:
             case FIND_INVENTORY_SLOT:
                 b.itemIdExpr(requireExprOrString(node, "itemId"));
@@ -532,7 +736,18 @@ public final class IrParser {
                 }
                 break;
             case IS_KEY_DOWN:
-                b.logicalKey(parseLogicalKey(requireNonEmptyString(node, "key")));
+                if (node.has("combo")) {
+                    b.keyCombo(optionalString(node, "combo", "W"));
+                } else if (node.has("key")) {
+                    String rawKey = requireNonEmptyString(node, "key");
+                    try {
+                        b.logicalKey(LogicalKey.fromString(rawKey));
+                    } catch (IllegalArgumentException ignored) {
+                        b.keyCombo(rawKey);
+                    }
+                } else {
+                    b.keyCombo("W");
+                }
                 break;
             case GET_PLAYER_POS:
             case GET_PLAYER_YAW:
@@ -541,6 +756,69 @@ public final class IrParser {
             case GET_PLAYER_HUNGER:
             case IS_GUI_OPEN:
             case IS_WINDOW_FOCUSED:
+                break;
+            case INFO_PLAYER:
+            case INFO_NAV:
+            case INFO_PLAYER_STATE:
+            case INFO_HAND:
+            case INFO_WORLD:
+            case INFO_CLIENT_STATE:
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_EFFECT:
+                b.itemIdExpr(node.has("effectId") ? requireExprOrString(node, "effectId")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("minecraft:speed").build());
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_HAS_EFFECT:
+                b.itemIdExpr(node.has("effectId") ? requireExprOrString(node, "effectId")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("minecraft:poison").build());
+                break;
+            case INFO_ARMOR:
+                b.infoTarget(optionalString(node, "target", InfoCatalog.defaultSecondaryKey(op)));
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_SLOT:
+                b.infoTarget(optionalString(node, "target", InfoCatalog.defaultSecondaryKey(op)));
+                b.indexExpr(node.has("slot") ? requireExprOrNumber(node, "slot")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build());
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_ITEM:
+                b.itemIdExpr(node.has("itemId") ? requireExprOrString(node, "itemId")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("minecraft:torch").build());
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_TARGET:
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                b.maxDistanceExpr(node.has("maxDistance") ? requireExprOrNumber(node, "maxDistance")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(5.0).build());
+                break;
+            case INFO_BLOCK_AT:
+            case INFO_BLOCK_STATE:
+                b.left(node.has("pos") ? requireExpr(node, "pos")
+                        : ExprNode.builder(ExprOp.CONST_VEC3)
+                                .xExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .yExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .zExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(0.0).build())
+                                .build());
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_FIND_BLOCK:
+                b.itemIdExpr(node.has("blockId") ? requireExprOrString(node, "blockId")
+                        : ExprNode.builder(ExprOp.CONST_STRING).stringValue("minecraft:diamond_ore").build());
+                b.maxDistanceExpr(node.has("radius") ? requireExprOrNumber(node, "radius")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(16.0).build());
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_NEAREST_ENTITY:
+            case INFO_NEAREST_ENTITY_STATE:
+                b.infoTarget(optionalString(node, "target", InfoCatalog.defaultSecondaryKey(op)));
+                b.maxDistanceExpr(node.has("radius") ? requireExprOrNumber(node, "radius")
+                        : ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(32.0).build());
+                b.infoProp(optionalString(node, "prop", InfoCatalog.defaultPrimaryKey(op)));
+                break;
+            case INFO_BARITONE_RUNNING:
                 break;
             default:
                 throw new IrParseException("Unhandled ExprOp: " + op);

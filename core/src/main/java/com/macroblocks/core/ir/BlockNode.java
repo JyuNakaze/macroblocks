@@ -35,6 +35,14 @@ public final class BlockNode {
     private final ExprNode pitchExpr;
     private final ExprNode durationTicksExpr;
     private final LogLevel logLevel;
+    private final String actionMode;
+    private final String actionTarget;
+    private final String secondaryTarget;
+    private final String keyCombo;
+    private final ExprNode targetPosExpr;
+    private final ExprNode toSlotExpr;
+    private final ExprNode rangeExpr;
+    private final ExprNode volumeExpr;
 
     private BlockNode(Builder builder) {
         this.id = builder.id;
@@ -61,6 +69,14 @@ public final class BlockNode {
         this.pitchExpr = builder.pitchExpr;
         this.durationTicksExpr = builder.durationTicksExpr;
         this.logLevel = builder.logLevel == null ? LogLevel.INFO : builder.logLevel;
+        this.actionMode = builder.actionMode;
+        this.actionTarget = builder.actionTarget;
+        this.secondaryTarget = builder.secondaryTarget;
+        this.keyCombo = builder.keyCombo;
+        this.targetPosExpr = builder.targetPosExpr;
+        this.toSlotExpr = builder.toSlotExpr;
+        this.rangeExpr = builder.rangeExpr;
+        this.volumeExpr = builder.volumeExpr;
     }
 
     public String getId() {
@@ -159,6 +175,38 @@ public final class BlockNode {
         return logLevel;
     }
 
+    public String getActionMode() {
+        return actionMode;
+    }
+
+    public String getActionTarget() {
+        return actionTarget;
+    }
+
+    public String getSecondaryTarget() {
+        return secondaryTarget;
+    }
+
+    public String getKeyCombo() {
+        return keyCombo;
+    }
+
+    public ExprNode getTargetPosExpr() {
+        return targetPosExpr;
+    }
+
+    public ExprNode getToSlotExpr() {
+        return toSlotExpr;
+    }
+
+    public ExprNode getRangeExpr() {
+        return rangeExpr;
+    }
+
+    public ExprNode getVolumeExpr() {
+        return volumeExpr;
+    }
+
     public static Builder builder(String id, BlockOp op) {
         return new Builder(id, op);
     }
@@ -188,6 +236,14 @@ public final class BlockNode {
         private ExprNode pitchExpr;
         private ExprNode durationTicksExpr;
         private LogLevel logLevel = LogLevel.INFO;
+        private String actionMode;
+        private String actionTarget;
+        private String secondaryTarget;
+        private String keyCombo;
+        private ExprNode targetPosExpr;
+        private ExprNode toSlotExpr;
+        private ExprNode rangeExpr;
+        private ExprNode volumeExpr;
 
         private Builder(String id, BlockOp op) {
             this.id = id;
@@ -301,6 +357,46 @@ public final class BlockNode {
 
         public Builder logLevel(LogLevel logLevel) {
             this.logLevel = logLevel;
+            return this;
+        }
+
+        public Builder actionMode(String actionMode) {
+            this.actionMode = actionMode;
+            return this;
+        }
+
+        public Builder actionTarget(String actionTarget) {
+            this.actionTarget = actionTarget;
+            return this;
+        }
+
+        public Builder secondaryTarget(String secondaryTarget) {
+            this.secondaryTarget = secondaryTarget;
+            return this;
+        }
+
+        public Builder keyCombo(String keyCombo) {
+            this.keyCombo = keyCombo;
+            return this;
+        }
+
+        public Builder targetPosExpr(ExprNode targetPosExpr) {
+            this.targetPosExpr = targetPosExpr;
+            return this;
+        }
+
+        public Builder toSlotExpr(ExprNode toSlotExpr) {
+            this.toSlotExpr = toSlotExpr;
+            return this;
+        }
+
+        public Builder rangeExpr(ExprNode rangeExpr) {
+            this.rangeExpr = rangeExpr;
+            return this;
+        }
+
+        public Builder volumeExpr(ExprNode volumeExpr) {
+            this.volumeExpr = volumeExpr;
             return this;
         }
 

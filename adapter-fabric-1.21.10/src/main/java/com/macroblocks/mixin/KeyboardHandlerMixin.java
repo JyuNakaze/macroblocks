@@ -1,7 +1,9 @@
 package com.macroblocks.mixin;
 
 import com.macroblocks.client.MacroBlocksClient;
+import com.macroblocks.client.input.RawInputController;
 import com.macroblocks.client.runtime.MacroBlocksRuntime;
+import com.macroblocks.client.ui.LifecycleSettingsScreen;
 import com.macroblocks.client.ui.MacroEditorScreen;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyboardHandler;
@@ -25,8 +27,16 @@ public abstract class KeyboardHandlerMixin {
         if (windowPointer != minecraft.getWindow().handle() || action != InputConstants.PRESS) {
             return;
         }
-        if (MacroBlocksClient.getKillSwitchKey().matches(keyEvent)) {
+        // Allow binding a new key (including F8) in the settings screen without triggering emergency stop.
+        if (minecraft.screen instanceof LifecycleSettingsScreen settingsScreen && settingsScreen.isListeningForKey()) {
+            return;
+        }
+        // Real F8 kill switch ALWAYS fires even during synthetic input.
+        if (!RawInputController.isSyntheticInput() && MacroBlocksClient.getKillSwitchKey().matches(keyEvent)) {
             MacroBlocksRuntime.getInstance().emergencyStop();
+            return;
+        }
+        if (RawInputController.isSyntheticInput()) {
             return;
         }
         if (minecraft.screen == null && MacroBlocksClient.getToggleHudKey().matches(keyEvent)) {
@@ -38,8 +48,12 @@ public abstract class KeyboardHandlerMixin {
             return;
         }
         if (minecraft.screen == null && minecraft.player != null) {
-            String keyName = InputConstants.getKey(keyEvent).getName();
-            MacroBlocksRuntime.getInstance().onHotkeyPressed(keyName);
+            InputConstants.Key key = InputConstants.getKey(keyEvent);
+            String legacyName = key.getName();
+            String token = key.getType() == InputConstants.Type.KEYSYM
+                    ? RawInputController.glfwKeyToToken(key.getValue())
+                    : "";
+            MacroBlocksRuntime.getInstance().onHotkeyPressed(legacyName, token);
         }
     }
 }

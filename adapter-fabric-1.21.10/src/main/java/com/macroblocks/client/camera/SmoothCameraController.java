@@ -1,12 +1,15 @@
 package com.macroblocks.client.camera;
 
+import com.macroblocks.core.bridge.Vec3d;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
 
 /**
- * Interpolates smooth camera look requests per render frame while immediately yielding to real mouse movement.
+ * Interpolates smooth camera look requests per render frame.
+ * Under SCRIPT_FIRST policy, suppresses real mouse deltas only while a camera animation is active.
  */
 public final class SmoothCameraController {
     public static final double MOUSE_DEADZONE = 0.5;
@@ -14,6 +17,8 @@ public final class SmoothCameraController {
     private static final SmoothCameraController INSTANCE = new SmoothCameraController();
 
     private boolean active;
+    private boolean scriptCameraFlag;
+    private boolean scriptFirstPolicy = true;
     private float startYaw;
     private float startPitch;
     private float yawDelta;
@@ -27,6 +32,22 @@ public final class SmoothCameraController {
 
     public static SmoothCameraController getInstance() {
         return INSTANCE;
+    }
+
+    public void setScriptFirstPolicy(boolean scriptFirst) {
+        this.scriptFirstPolicy = scriptFirst;
+    }
+
+    public void setScriptCameraActive(boolean scriptCameraActive) {
+        this.scriptCameraFlag = scriptCameraActive;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public boolean shouldSuppressPlayerMouse() {
+        return scriptFirstPolicy && (active || scriptCameraFlag);
     }
 
     public void requestSmoothLook(float targetYaw, float targetPitch, int durationTicks) {
@@ -43,6 +64,39 @@ public final class SmoothCameraController {
         this.durationTicks = Math.max(1, durationTicks);
         this.elapsedTicks = 0;
         this.active = true;
+    }
+
+    public void requestSmoothLookRelative(float deltaYaw, float deltaPitch, int durationTicks) {
+        Minecraft client = Minecraft.getInstance();
+        LocalPlayer player = client != null ? client.player : null;
+        if (player == null) {
+            return;
+        }
+        this.startYaw = player.getYRot();
+        this.startPitch = player.getXRot();
+        // Continuous yaw delta without wrapDegrees so full 360+ turns work cleanly.
+        this.yawDelta = deltaYaw;
+        float clampedTargetPitch = Mth.clamp(this.startPitch + deltaPitch, -90.0f, 90.0f);
+        this.pitchDelta = clampedTargetPitch - this.startPitch;
+        this.durationTicks = Math.max(1, durationTicks);
+        this.elapsedTicks = 0;
+        this.active = true;
+    }
+
+    public void requestLookAt(Vec3d targetPos, int durationTicks) {
+        Minecraft client = Minecraft.getInstance();
+        LocalPlayer player = client != null ? client.player : null;
+        if (player == null || targetPos == null) {
+            return;
+        }
+        Vec3 eye = player.getEyePosition();
+        double dx = targetPos.x - eye.x;
+        double dy = targetPos.y - eye.y;
+        double dz = targetPos.z - eye.z;
+        double horiz = Math.sqrt(dx * dx + dz * dz);
+        float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float pitch = (float) Mth.clamp(-Math.toDegrees(Math.atan2(dy, horiz)), -90.0, 90.0);
+        requestSmoothLook(yaw, pitch, durationTicks);
     }
 
     public void onClientTick() {
@@ -82,7 +136,9 @@ public final class SmoothCameraController {
 
     public void onPlayerMouseMoved() {
         this.mouseMovedThisTick = true;
-        cancel();
+        if (!scriptFirstPolicy) {
+            cancel();
+        }
     }
 
     public boolean wasPlayerMouseMovedThisTick() {
@@ -95,5 +151,6 @@ public final class SmoothCameraController {
 
     public void cancel() {
         active = false;
+        scriptCameraFlag = false;
     }
 }

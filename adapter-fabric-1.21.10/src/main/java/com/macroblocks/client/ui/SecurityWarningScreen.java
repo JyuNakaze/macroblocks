@@ -29,7 +29,7 @@ public final class SecurityWarningScreen extends Screen {
             Runnable onTrustAndRun,
             Runnable onCancel
     ) {
-        super(Component.literal("MacroBlocks Security Warning"));
+        super(Component.literal("MacroBlocks 安全警告"));
         this.returnScreen = returnScreen;
         this.fileName = fileName;
         this.scriptName = scriptName;
@@ -43,14 +43,14 @@ public final class SecurityWarningScreen extends Screen {
         int centerX = this.width / 2;
         int btnY = Math.min(this.height - 36, this.height / 2 + 95);
 
-        addRenderableWidget(Button.builder(Component.literal("Cancel (Block)"), btn -> {
+        addRenderableWidget(Button.builder(Component.literal("取消（拦截）"), btn -> {
             if (onCancel != null) {
                 onCancel.run();
             }
             Minecraft.getInstance().setScreen(returnScreen);
         }).bounds(centerX - 135, btnY, 125, 20).build());
 
-        addRenderableWidget(Button.builder(Component.literal("Trust & Run"), btn -> {
+        addRenderableWidget(Button.builder(Component.literal("信任并运行"), btn -> {
             if (onTrustAndRun != null) {
                 onTrustAndRun.run();
             }
@@ -70,21 +70,21 @@ public final class SecurityWarningScreen extends Screen {
         graphics.submitOutline(left, top, panelW, panelH, 0xFFEF4444);
 
         int y = top + 12;
-        graphics.drawString(this.font, "SECURITY WARNING: Confirm Before Running Script", left + 14, y, 0xFFF87171, true);
+        graphics.drawString(this.font, "安全警告：运行脚本前请确认", left + 14, y, 0xFFF87171, true);
         y += 14;
-        graphics.drawString(this.font, "Script: " + scriptName + " (" + fileName + ")", left + 14, y, 0xFFE2E8F0, false);
+        graphics.drawString(this.font, "脚本：" + scriptName + " (" + fileName + ")", left + 14, y, 0xFFE2E8F0, false);
         y += 14;
 
         if (report.hasVersionMismatch()) {
-            String verMsg = "Version mismatch: script target " + report.getSourceMcVersion()
-                    + " != current MC " + report.getTargetMcVersion();
+            String verMsg = "版本不匹配：脚本目标 " + report.getSourceMcVersion()
+                    + " ≠ 当前 MC " + report.getTargetMcVersion();
             graphics.drawString(this.font, verMsg, left + 14, y, 0xFFFACC15, true);
             y += 14;
         }
 
         List<SecurityFinding> findings = report.getFindings();
         if (!findings.isEmpty()) {
-            graphics.drawString(this.font, "Detected sensitive actions (" + findings.size() + "):", left + 14, y, 0xFFFCA5A5, false);
+            graphics.drawString(this.font, "检测到敏感操作（共 " + findings.size() + " 项）：", left + 14, y, 0xFFFCA5A5, false);
             y += 12;
             int maxShown = Math.min(8, findings.size());
             for (int i = 0; i < maxShown; i++) {
@@ -103,7 +103,7 @@ public final class SecurityWarningScreen extends Screen {
                 y += 11;
             }
             if (findings.size() > maxShown) {
-                graphics.drawString(this.font, "... and " + (findings.size() - maxShown) + " more", left + 18, y, 0xFF94A3B8, false);
+                graphics.drawString(this.font, "... 其余 " + (findings.size() - maxShown) + " 项已省略", left + 18, y, 0xFF94A3B8, false);
             }
         }
 

@@ -4,6 +4,7 @@ import com.macroblocks.core.ir.BlockNode;
 import com.macroblocks.core.ir.OnStartConfig;
 import com.macroblocks.core.ir.ReentryPolicy;
 import com.macroblocks.core.ir.ThreadDef;
+import com.macroblocks.core.runtime.ScriptScheduler;
 import com.macroblocks.core.ir.TriggerType;
 
 import java.util.ArrayList;
@@ -34,11 +35,11 @@ public final class EditorThread {
         this.id = (id == null || id.trim().isEmpty()) ? nextId() : id;
         this.name = (name == null || name.trim().isEmpty()) ? this.id : name;
         this.triggerType = triggerType == null ? TriggerType.HOTKEY : triggerType;
-        this.hotkey = "key.keyboard.g";
+        this.hotkey = "G";
         this.messageName = "event";
         this.condition = EditorExpr.bool(false);
         this.reentryPolicy = ReentryPolicy.TOGGLE;
-        this.priority = 5;
+        this.priority = 0;
     }
 
     public static String nextId() {
@@ -48,7 +49,9 @@ public final class EditorThread {
     public static EditorThread fromThreadDef(ThreadDef def, double x, double y) {
         OnStartConfig onStart = def.getOnStart();
         EditorThread t = new EditorThread(x, y, def.getId(), def.getName(), onStart.getTriggerType());
-        t.hotkey = onStart.getHotkey() != null ? onStart.getHotkey() : "key.keyboard.g";
+        t.hotkey = onStart.getHotkey() != null
+                ? ScriptScheduler.normalizeLegacyMcKey(onStart.getHotkey())
+                : "G";
         t.messageName = onStart.getMessageName() != null ? onStart.getMessageName() : "event";
         t.condition = onStart.getCondition() != null
                 ? EditorExpr.fromExprNode(onStart.getCondition())
@@ -61,7 +64,7 @@ public final class EditorThread {
 
     public ThreadDef toThreadDef() {
         String resolvedHotkey = triggerType == TriggerType.HOTKEY
-                ? (hotkey == null || hotkey.trim().isEmpty() ? "key.keyboard.g" : hotkey)
+                ? (hotkey == null || hotkey.trim().isEmpty() ? "G" : hotkey)
                 : null;
         String resolvedMessage = triggerType == TriggerType.ON_MESSAGE
                 ? (messageName == null || messageName.trim().isEmpty() ? "event" : messageName)

@@ -30,6 +30,8 @@ public enum ExprOp {
     SQRT,
     MIN,
     MAX,
+    RANDOM_RANGE,
+    MATH_UNARY,
 
     // String
     CONCAT,
@@ -44,6 +46,8 @@ public enum ExprOp {
     VEC3_SCALE,
     VEC3_LENGTH,
     VEC3_DISTANCE,
+    VEC3_UNARY,
+    VEC3_BINARY,
 
     // Comparison & Logic
     EQ,
@@ -57,7 +61,7 @@ public enum ExprOp {
     XOR,
     NOT,
 
-    // Player & World queries
+    // Legacy Player & World queries (retained for backward compatibility)
     GET_PLAYER_POS,
     GET_PLAYER_YAW,
     GET_PLAYER_PITCH,
@@ -68,5 +72,27 @@ public enum ExprOp {
     GET_TARGETED_BLOCK,
     IS_KEY_DOWN,
     IS_GUI_OPEN,
-    IS_WINDOW_FOCUSED
+    IS_WINDOW_FOCUSED,
+
+    // Aggregated Information queries
+    INFO_PLAYER,
+    INFO_NAV,
+    INFO_PLAYER_STATE,
+    INFO_EFFECT,
+    INFO_HAS_EFFECT,
+    INFO_HAND,
+    INFO_ARMOR,
+    INFO_SLOT,
+    INFO_ITEM,
+    INFO_TARGET,
+    INFO_BLOCK_AT,
+    INFO_BLOCK_STATE,
+    INFO_FIND_BLOCK,
+    INFO_NEAREST_ENTITY,
+    INFO_NEAREST_ENTITY_STATE,
+    INFO_WORLD,
+    INFO_CLIENT_STATE,
+
+    // Optional Baritone pathing status query
+    INFO_BARITONE_RUNNING
 }

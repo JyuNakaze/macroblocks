@@ -44,6 +44,7 @@ public class BlockEditorControllerTest {
         final List<UiSoundEvent> playedSounds = new ArrayList<UiSoundEvent>();
         String activeFile;
         boolean closed;
+        boolean baritoneAvailable;
 
         @Override
         public List<String> listScripts() {
@@ -85,6 +86,49 @@ public class BlockEditorControllerTest {
         @Override
         public void playUiSound(UiSoundEvent sound) {
             playedSounds.add(sound);
+        }
+
+        @Override
+        public boolean isBaritoneAvailable() {
+            return baritoneAvailable;
+        }
+
+        List<com.macroblocks.uicore.editor.GameIdSuggestion> mockSuggestions =
+                new ArrayList<com.macroblocks.uicore.editor.GameIdSuggestion>();
+        com.macroblocks.uicore.editor.GameIdCategory lastSuggestCategory;
+        String lastSuggestQuery;
+
+        @Override
+        public List<com.macroblocks.uicore.editor.GameIdSuggestion> suggestGameIds(
+                com.macroblocks.uicore.editor.GameIdCategory category,
+                String query,
+                int limit
+        ) {
+            lastSuggestCategory = category;
+            lastSuggestQuery = query;
+            if (category == com.macroblocks.uicore.editor.GameIdCategory.NONE) {
+                return java.util.Collections.emptyList();
+            }
+            List<com.macroblocks.uicore.editor.GameIdSuggestion> out =
+                    new ArrayList<com.macroblocks.uicore.editor.GameIdSuggestion>();
+            String q = query == null ? "" : query.trim().toLowerCase();
+            for (com.macroblocks.uicore.editor.GameIdSuggestion s : mockSuggestions) {
+                boolean catOk = category == com.macroblocks.uicore.editor.GameIdCategory.ALL
+                        || (category == com.macroblocks.uicore.editor.GameIdCategory.ITEM && "物品".equals(s.categoryTag))
+                        || (category == com.macroblocks.uicore.editor.GameIdCategory.BLOCK && "方块".equals(s.categoryTag))
+                        || (category == com.macroblocks.uicore.editor.GameIdCategory.EFFECT && "效果".equals(s.categoryTag))
+                        || (category == com.macroblocks.uicore.editor.GameIdCategory.ENTITY && "实体".equals(s.categoryTag));
+                if (!catOk) {
+                    continue;
+                }
+                if (q.isEmpty() || s.displayName.toLowerCase().contains(q) || s.id.toLowerCase().contains(q)) {
+                    out.add(s);
+                    if (out.size() >= limit) {
+                        break;
+                    }
+                }
+            }
+            return out;
         }
     }
 
@@ -180,13 +224,13 @@ public class BlockEditorControllerTest {
         controller.mouseReleased(actionsRail.centerX(), actionsRail.centerY(), 0);
         controller.render(rc, 1000, 600, 0, 0);
 
-        Rect firstEntry = controller.getPaletteEntryRect(0);
+        Rect firstEntry = controller.getPaletteEntryRect(findPaletteEntryIndex(controller, "hold key"));
         assertNotNull(firstEntry);
         rc.resetCounts();
         controller.render(rc, 1000, 600, firstEntry.centerX(), firstEntry.centerY());
         assertNotNull(controller.getHoveredPaletteEntry());
         assertEquals("持续按住按键", controller.getHoveredTooltipTitle());
-        assertTrue(controller.getHoveredTooltipDescription().contains("玩家真实按键"));
+        assertTrue(controller.getHoveredTooltipDescription().contains("阻塞当前线程"));
         assertTrue(rc.drawnTexts.contains("持续按住按键"));
 
         // Verify WYSIWYG height differs between C-block (while) and simple action block
@@ -195,8 +239,8 @@ public class BlockEditorControllerTest {
         controller.mouseReleased(0, 0, 0);
         controller.render(rc, 1000, 600, 0, 0);
         Rect whileProto = controller.getPaletteEntryRect(1);
-        Rect yieldProto = controller.getPaletteEntryRect(findPaletteEntryIndex(controller, "yield"));
-        assertTrue(whileProto.h > yieldProto.h);
+        Rect breakProto = controller.getPaletteEntryRect(findPaletteEntryIndex(controller, "break"));
+        assertTrue(whileProto.h > breakProto.h);
 
         // Click active FLOW rail icon -> collapses drawer
         Rect flowRail = controller.getRailTabRect(BlockEditorController.RailTab.FLOW);
@@ -268,7 +312,7 @@ public class BlockEditorControllerTest {
         double doDropX = canvasLeft + doSnap.getHighlightRect().centerX();
         double doDropY = doSnap.getHighlightRect().centerY();
 
-        Rect actionItem = controller.getPaletteEntryRect(0);
+        Rect actionItem = controller.getPaletteEntryRect(findPaletteEntryIndex(controller, "hold key"));
         controller.mouseClicked(actionItem.centerX(), actionItem.centerY(), 0);
         controller.mouseDragged(doDropX, doDropY, 0, doDropX - actionItem.centerX(), doDropY - actionItem.centerY());
         controller.mouseReleased(doDropX, doDropY, 0);
@@ -307,7 +351,7 @@ public class BlockEditorControllerTest {
         assertNotNull(whileBlock.getCondition());
         assertEquals(ExprOp.LT, whileBlock.getCondition().getOp());
 
-        // 5. Drag "hunger" capsule from INFORMATION onto LT.left nested inner capsule slot
+        // 5. Drag "player" capsule from INFORMATION onto LT.left nested inner capsule slot
         controller.render(rc, 1000, 600, 0, 0);
         Rect infoRail = controller.getRailTabRect(BlockEditorController.RailTab.INFORMATION);
         controller.mouseClicked(infoRail.centerX(), infoRail.centerY(), 0);
@@ -325,16 +369,16 @@ public class BlockEditorControllerTest {
             }
         }
         assertNotNull(ltLeftSlot);
-        int hungerIdx = findPaletteEntryIndex(controller, "hunger");
-        assertTrue(hungerIdx >= 0);
-        Rect hungerRect = controller.getPaletteEntryRect(hungerIdx);
+        int playerIdx = findPaletteEntryIndex(controller, "player");
+        assertTrue(playerIdx >= 0);
+        Rect playerRect = controller.getPaletteEntryRect(playerIdx);
         double leftDropX = canvasLeft + ltLeftSlot.getBounds().centerX();
         double leftDropY = ltLeftSlot.getBounds().centerY();
-        controller.mouseClicked(hungerRect.centerX(), hungerRect.centerY(), 0);
-        controller.mouseDragged(leftDropX, leftDropY, 0, leftDropX - hungerRect.centerX(), leftDropY - hungerRect.centerY());
+        controller.mouseClicked(playerRect.centerX(), playerRect.centerY(), 0);
+        controller.mouseDragged(leftDropX, leftDropY, 0, leftDropX - playerRect.centerX(), leftDropY - playerRect.centerY());
         controller.mouseReleased(leftDropX, leftDropY, 0);
         assertNotNull(whileBlock.getCondition().getLeft());
-        assertEquals(ExprOp.GET_PLAYER_HUNGER, whileBlock.getCondition().getLeft().getOp());
+        assertEquals(ExprOp.INFO_PLAYER, whileBlock.getCondition().getLeft().getOp());
     }
 
     @Test
@@ -347,39 +391,68 @@ public class BlockEditorControllerTest {
         int canvasLeft = controller.getCanvasLeft();
         EditorThread thread = controller.getDocument().getThreads().get(0);
         assertEquals(TriggerType.HOTKEY, thread.getTriggerType());
+        assertEquals("G", thread.getHotkey());
+        assertEquals(0, thread.getPriority());
 
         BlockLayoutEngine.ThreadLayout tl = controller.getLastLayout().threads.get(0);
         ParamSlot hotkeySlot = null;
-        ParamSlot triggerCycleSlot = null;
+        ParamSlot triggerDropdownSlot = null;
+        ParamSlot reentryDropdownSlot = null;
         for (ParamSlot slot : tl.paramSlots) {
-            if (slot.getKind() == ParamSlot.ParamKind.TEXT) {
+            if (slot.getKind() == ParamSlot.ParamKind.KEY_CAPTURE) {
                 hotkeySlot = slot;
-            } else if (slot.getKind() == ParamSlot.ParamKind.ENUM_CYCLE && triggerCycleSlot == null) {
-                triggerCycleSlot = slot;
+            } else if (slot.getKind() == ParamSlot.ParamKind.DROPDOWN) {
+                if (triggerDropdownSlot == null) {
+                    triggerDropdownSlot = slot;
+                } else {
+                    reentryDropdownSlot = slot;
+                }
             }
         }
         assertNotNull(hotkeySlot);
-        assertNotNull(triggerCycleSlot);
+        assertNotNull(triggerDropdownSlot);
+        assertNotNull(reentryDropdownSlot);
 
+        // Verify reentry dropdown has 3 Chinese options and no PARALLEL
+        assertEquals(3, reentryDropdownSlot.getDropdownOptions().size());
+        assertEquals("开关切换", reentryDropdownSlot.getDropdownOptions().get(0).label);
+        assertEquals("重新开始", reentryDropdownSlot.getDropdownOptions().get(1).label);
+        assertEquals("忽略重复", reentryDropdownSlot.getDropdownOptions().get(2).label);
+        for (com.macroblocks.core.ir.InfoCatalog.Option opt : reentryDropdownSlot.getDropdownOptions()) {
+            assertNotEquals("PARALLEL", opt.key);
+            assertFalse(opt.zhDescription.isEmpty());
+        }
+
+        // Click-to-record hotkey slot
         Rect hkRect = hotkeySlot.getBounds();
         controller.mouseClicked(canvasLeft + hkRect.centerX(), hkRect.centerY(), 0);
-        assertTrue(controller.getInlineEditor().isActive());
-        controller.keyPressed(UiKeyCodes.KEY_END, 0);
-        controller.keyPressed(UiKeyCodes.KEY_BACKSPACE, 0);
-        controller.charTyped('h');
-        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
-        assertFalse(controller.getInlineEditor().isActive());
-        assertEquals("key.keyboard.h", thread.getHotkey());
+        controller.mouseReleased(canvasLeft + hkRect.centerX(), hkRect.centerY(), 0);
+        assertTrue(controller.isKeyCaptureActive());
+        controller.keyPressed('H', 0);
+        controller.keyReleased('H', 0);
+        assertFalse(controller.isKeyCaptureActive());
+        assertEquals("H", thread.getHotkey());
 
         controller.keyPressed(UiKeyCodes.KEY_Z, UiKeyCodes.MOD_CONTROL);
-        assertEquals("key.keyboard.g", controller.getDocument().getThreads().get(0).getHotkey());
+        assertEquals("G", controller.getDocument().getThreads().get(0).getHotkey());
         controller.keyPressed(UiKeyCodes.KEY_Y, UiKeyCodes.MOD_CONTROL);
-        assertEquals("key.keyboard.h", controller.getDocument().getThreads().get(0).getHotkey());
+        assertEquals("H", controller.getDocument().getThreads().get(0).getHotkey());
 
         controller.render(rc, 1000, 600, 0, 0);
 
-        Rect cycRect = triggerCycleSlot.getBounds();
-        controller.mouseClicked(canvasLeft + cycRect.centerX(), cycRect.centerY(), 0);
+        // Open trigger dropdown -> verify Chinese options & side tooltip -> select ON_SCRIPT_LOAD
+        Rect trigRect = triggerDropdownSlot.getBounds();
+        controller.mouseClicked(canvasLeft + trigRect.centerX(), trigRect.centerY(), 0);
+        assertTrue(controller.isDropdownOpen());
+        rc.resetCounts();
+        controller.render(rc, 1000, 600, 0, 0);
+        assertTrue(rc.drawnTexts.contains("按下热键"));
+        assertTrue(rc.drawnTexts.contains("脚本加载时"));
+        assertTrue(rc.drawnTexts.contains("收到广播"));
+        assertTrue(rc.drawnTexts.contains("条件成立时"));
+        Rect menuRect = controller.getDropdownMenuRect();
+        controller.mouseClicked(menuRect.centerX(), menuRect.y + 16 + 8, 0);
+        assertFalse(controller.isDropdownOpen());
         assertEquals(TriggerType.ON_SCRIPT_LOAD, controller.getDocument().getThreads().get(0).getTriggerType());
 
         controller.keyPressed(UiKeyCodes.KEY_S, UiKeyCodes.MOD_CONTROL);
@@ -402,7 +475,7 @@ public class BlockEditorControllerTest {
         controller.render(rc, 1000, 600, 0, 0);
 
         // Drop "hold key" onto empty canvas far away from thread hat -> creates floating stack
-        Rect actionItem = controller.getPaletteEntryRect(0);
+        Rect actionItem = controller.getPaletteEntryRect(findPaletteEntryIndex(controller, "hold key"));
         double emptyX = 620.0;
         double emptyY = 320.0;
         controller.mouseClicked(actionItem.centerX(), actionItem.centerY(), 0);
@@ -544,21 +617,29 @@ public class BlockEditorControllerTest {
             }
         }
 
-        // 3. Full-element live drag rendering: dragging "while < >" from FLOW renders full block ("yield:ON", etc.)
+        // 3. Full-element live drag rendering: dragging "while < >" from FLOW renders full block without yield toggle
         Rect flowRail = controller.getRailTabRect(BlockEditorController.RailTab.FLOW);
         controller.mouseClicked(flowRail.centerX(), flowRail.centerY(), 0);
         controller.mouseReleased(flowRail.centerX(), flowRail.centerY(), 0);
         controller.render(rc, 1000, 600, 0, 0);
+
+        // Verify FLOW palette no longer exposes standalone YIELD block
+        for (ToolboxPalette.PaletteEntry pe : controller.getPalette().getEntriesForSelectedCategory()) {
+            if (pe.getKind() == ToolboxPalette.EntryKind.BLOCK) {
+                assertNotEquals(BlockOp.YIELD, pe.getBlockPrototype().getOp());
+            }
+        }
 
         Rect whileProtoRect = controller.getPaletteEntryRect(1);
         controller.mouseClicked(whileProtoRect.centerX(), whileProtoRect.centerY(), 0);
         controller.mouseDragged(550, 260, 0, 550 - whileProtoRect.centerX(), 260 - whileProtoRect.centerY());
         rc.resetCounts();
         controller.render(rc, 1000, 600, 550, 260);
-        // Drawer auto-collapsed upon dragging into canvas, so "while" + "yield:ON" come exclusively from full C-block drag ghost
+        // Drawer auto-collapsed upon dragging into canvas, so "while" comes exclusively from full C-block drag ghost
         assertFalse(controller.isDrawerOpen());
         assertTrue(rc.drawnTexts.contains("while"));
-        assertTrue(rc.drawnTexts.contains("yield:ON"));
+        assertFalse(rc.drawnTexts.contains("yield:ON"));
+        assertFalse(rc.drawnTexts.contains("yield:OFF"));
         controller.mouseReleased(550, 260, 0);
     }
 
@@ -601,7 +682,7 @@ public class BlockEditorControllerTest {
         assertEquals(2, controller.getDocument().getFloatingExprs().size());
         assertEquals(ExprOp.LT, controller.getDocument().getFloatingExprs().get(1).getExpr().getOp());
 
-        // 4. Drag "hunger" capsule from INFORMATION into the standalone LT diamond's empty left slot!
+        // 4. Drag "player" capsule from INFORMATION into the standalone LT diamond's empty left slot!
         controller.render(rc, 1000, 600, 0, 0);
         Rect infoRail = controller.getRailTabRect(BlockEditorController.RailTab.INFORMATION);
         controller.mouseClicked(infoRail.centerX(), infoRail.centerY(), 0);
@@ -610,18 +691,18 @@ public class BlockEditorControllerTest {
 
         BlockLayoutEngine.FloatingExprLayout ltLayout = controller.getLastLayout().floatingExprs.get(1);
         Rect ltLeftHole = ltLayout.exprLayout.childExprs.get(0).bounds;
-        int hungerIdx = findPaletteEntryIndex(controller, "hunger");
-        Rect hungerRect = controller.getPaletteEntryRect(hungerIdx);
+        int playerIdx = findPaletteEntryIndex(controller, "player");
+        Rect playerRect = controller.getPaletteEntryRect(playerIdx);
         int canvasLeft = controller.getCanvasLeft();
         double holeScreenX = canvasLeft + ltLeftHole.centerX();
         double holeScreenY = ltLeftHole.centerY();
-        controller.mouseClicked(hungerRect.centerX(), hungerRect.centerY(), 0);
-        controller.mouseDragged(holeScreenX, holeScreenY, 0, holeScreenX - hungerRect.centerX(), holeScreenY - hungerRect.centerY());
+        controller.mouseClicked(playerRect.centerX(), playerRect.centerY(), 0);
+        controller.mouseDragged(holeScreenX, holeScreenY, 0, holeScreenX - playerRect.centerX(), holeScreenY - playerRect.centerY());
         controller.mouseReleased(holeScreenX, holeScreenY, 0);
 
         EditorExpr ltExpr = controller.getDocument().getFloatingExprs().get(1).getExpr();
         assertNotNull(ltExpr.getLeft());
-        assertEquals(ExprOp.GET_PLAYER_HUNGER, ltExpr.getLeft().getOp());
+        assertEquals(ExprOp.INFO_PLAYER, ltExpr.getLeft().getOp());
 
         // 5. Drag the standalone LT diamond from canvas into the floating WHILE's diamond condition slot
         controller.render(rc, 1000, 600, 0, 0);
@@ -774,13 +855,13 @@ public class BlockEditorControllerTest {
         controller.render(rc, 1000, 600, 0, 0);
 
         assertTrue(controller.isDrawerOpen());
-        int flowYieldIdx = findPaletteEntryIndex(controller, "yield");
-        assertTrue(flowYieldIdx >= 0);
-        Rect yieldProto = controller.getPaletteEntryRect(flowYieldIdx);
+        int flowBreakIdx = findPaletteEntryIndex(controller, "break");
+        assertTrue(flowBreakIdx >= 0);
+        Rect breakProto = controller.getPaletteEntryRect(flowBreakIdx);
 
         // Dragging into canvas auto-collapses drawer while keeping screen viewport aligned
-        controller.mouseClicked(yieldProto.centerX(), yieldProto.centerY(), 0);
-        controller.mouseDragged(560, 260, 0, 560 - yieldProto.centerX(), 260 - yieldProto.centerY());
+        controller.mouseClicked(breakProto.centerX(), breakProto.centerY(), 0);
+        controller.mouseDragged(560, 260, 0, 560 - breakProto.centerX(), 260 - breakProto.centerY());
         assertFalse(controller.isDrawerOpen());
         assertTrue(controller.isDrawerAutoCollapsedByDrag());
 
@@ -801,8 +882,8 @@ public class BlockEditorControllerTest {
         int canvasLeft = controller.getCanvasLeft();
         assertEquals(BlockEditorController.RAIL_WIDTH, canvasLeft);
         BlockLayoutEngine.BlockLayout placed = controller.getLastLayout().floatingStacks.get(0).blocks.get(0);
-        double grabX = canvasLeft + placed.headerBounds.x + 8;
-        double grabY = placed.headerBounds.centerY();
+        double grabX = controller.getViewport().worldToScreenX(placed.headerBounds.x, canvasLeft) + 8;
+        double grabY = controller.getViewport().worldToScreenY(placed.headerBounds.centerY(), 0);
         controller.mouseClicked(grabX, grabY, 0);
         controller.mouseDragged(12, 200, 0, 12 - grabX, 200 - grabY);
         controller.mouseReleased(12, 200, 0);
@@ -1618,6 +1699,25 @@ public class BlockEditorControllerTest {
         FloatingExpr copiedVar = controller.getDocument().getFloatingExprs().get(0);
         assertEquals(ExprOp.GET_VAR, copiedVar.getExpr().getOp());
         assertEquals("i", copiedVar.getExpr().getName());
+        assertTrue(copiedVar.getExpr().isLocalLoopVar());
+        assertEquals(0xFFD97706, copiedVar.getExpr().getCategoryColor());
+
+        // Inside FOR body, GET_VAR("i") renders amber-yellow (0xFFD97706) even without localLoopVar flag (e.g. after JSON reload)
+        EditorExpr reloadedLoopVar = EditorExpr.getVar("i");
+        assertFalse(reloadedLoopVar.isLocalLoopVar());
+        EditorBlock selectSlot = new EditorBlock("ss1", BlockOp.SELECT_SLOT);
+        selectSlot.setSlotExpr(reloadedLoopVar);
+        forBlock.getDoBlocks().add(selectSlot);
+        controller.render(rc, 1000, 600, 0, 0);
+        BlockLayoutEngine.BlockLayout ssLayout = null;
+        for (BlockLayoutEngine.BlockLayout bl : controller.getLastLayout().floatingStacks.get(0).blocks) {
+            if (bl.block == selectSlot) {
+                ssLayout = bl;
+                break;
+            }
+        }
+        assertNotNull(ssLayout);
+        assertEquals(0xFFD97706, ssLayout.exprLayouts.get(0).fillColor);
 
         // Clicking local var pill directly opens inline edit and renames FOR.varName without mutating copiedExpr or global vars
         controller.render(rc, 1000, 600, 0, 0);
@@ -1711,7 +1811,7 @@ public class BlockEditorControllerTest {
         rc.resetCounts();
         controller.render(rc, 1000, 600, 90, 260);
         int deleteTextIdx = rc.drawnTexts.lastIndexOf("拖到此处删除");
-        int draggedHotkeyIdx = lastIndexOfTextContaining(rc.drawnTexts, "HOTKEY");
+        int draggedHotkeyIdx = lastIndexOfTextContaining(rc.drawnTexts, "按下热键");
         int draggedSelTextIdx = lastIndexOfTextContaining(rc.drawnTexts, "CHAT_SEL");
         assertTrue(deleteTextIdx >= 0);
         assertTrue(draggedHotkeyIdx > deleteTextIdx);
@@ -2111,7 +2211,7 @@ public class BlockEditorControllerTest {
         controller.render(rc, 1000, 600, 900, 500);
         int canvasLeft = controller.getCanvasLeft();
 
-        // 1. Thread On priority slot ("5") keeps exact chip and header width on click
+        // 1. Thread On priority slot ("0") keeps exact chip and header width on click
         BlockLayoutEngine.ThreadLayout tlIdle = controller.getLastLayout().threads.get(0);
         ParamSlot priorityIdle = null;
         for (ParamSlot s : tlIdle.paramSlots) {
@@ -2121,6 +2221,7 @@ public class BlockEditorControllerTest {
             }
         }
         assertNotNull(priorityIdle);
+        assertEquals("0", priorityIdle.getTextValue());
         int idlePriorityW = priorityIdle.getBounds().w;
         int idleHeaderW = tlIdle.hatHeaderBounds.w;
         assertEquals(26, idlePriorityW);
@@ -2261,5 +2362,1418 @@ public class BlockEditorControllerTest {
         assertEquals(borderRect[1] + 1, backdropRect[1]);
         assertEquals(borderRect[2] - 2, backdropRect[2]);
         assertEquals(borderRect[3] - 2, backdropRect[3]);
+    }
+
+    @Test
+    void aggregatedInformationEntriesUseDropdownsAndSpecHeights() {
+        ToolboxPalette palette = new ToolboxPalette();
+        palette.setSelectedCategory(ToolboxPalette.Category.INFORMATION);
+        List<ToolboxPalette.PaletteEntry> info = palette.getEntriesForSelectedCategory();
+        assertEquals(19, info.size());
+
+        BlockLayoutEngine engine = new BlockLayoutEngine();
+        MockRenderContext rc = new MockRenderContext();
+        for (ToolboxPalette.PaletteEntry entry : info) {
+            EditorExpr proto = entry.instantiateExpr();
+            assertNotNull(proto);
+            BlockLayoutEngine.ExprLayout el = engine.layoutPrototypeExpr(proto, 0, 0, rc);
+            int expectedH = (proto.getOp() == ExprOp.INFO_BLOCK_AT || proto.getOp() == ExprOp.INFO_BLOCK_STATE)
+                    ? 23
+                    : (proto.getOp() == ExprOp.INFO_BARITONE_RUNNING ? 15 : 19);
+            assertEquals(expectedH, el.bounds.h, "Entry " + entry.getLabel() + " should follow Scheme A height");
+            if (proto.getOp() == ExprOp.INFO_HAS_EFFECT || proto.getOp() == ExprOp.INFO_BARITONE_RUNNING) {
+                assertEquals(ParamSlot.SlotShape.DIAMOND, el.shape);
+            } else if (proto.getOp() == ExprOp.IS_KEY_DOWN) {
+                assertEquals(ParamSlot.SlotShape.DIAMOND, el.shape);
+                boolean hasKeyCapture = false;
+                for (ParamSlot s : el.ownSlots) {
+                    if (s.getKind() == ParamSlot.ParamKind.KEY_CAPTURE) {
+                        hasKeyCapture = true;
+                        assertEquals(15, s.getBounds().h);
+                        assertEquals(el.bounds.y + (el.bounds.h - 15) / 2, s.getBounds().y);
+                    }
+                }
+                assertTrue(hasKeyCapture, "Expected KEY_CAPTURE slot in " + entry.getLabel());
+            } else {
+                boolean hasDropdown = false;
+                for (ParamSlot s : el.ownSlots) {
+                    if (s.getKind() == ParamSlot.ParamKind.DROPDOWN) {
+                        hasDropdown = true;
+                        assertEquals(15, s.getBounds().h);
+                        assertEquals(el.bounds.y + (el.bounds.h - 15) / 2, s.getBounds().y);
+                    }
+                }
+                assertTrue(hasDropdown, "Expected DROPDOWN slot in " + entry.getLabel());
+            }
+        }
+    }
+
+    @Test
+    void dropdownPopupScrollKeyboardUndoAndLayeringWorkCleanly() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+
+        EditorExpr playerExpr = new EditorExpr(ExprOp.INFO_PLAYER);
+        playerExpr.setInfoProp("HEALTH");
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(240, 120, playerExpr));
+
+        final int[] menuBackdropLayer = new int[]{-1};
+        final int[] menuBorderLayer = new int[]{-1};
+        final int[] menuBackdropRect = new int[4];
+        final int[] menuBorderRect = new int[4];
+        final int[] layer = new int[]{0};
+
+        IRenderContext spyRc = new IRenderContext() {
+            @Override
+            public void fillRect(int x, int y, int w, int h, int argb) {
+                if (argb == 0xFF1E2228 && w >= 30 && h >= 40) {
+                    menuBackdropLayer[0] = layer[0];
+                    menuBackdropRect[0] = x;
+                    menuBackdropRect[1] = y;
+                    menuBackdropRect[2] = w;
+                    menuBackdropRect[3] = h;
+                }
+            }
+            @Override
+            public void drawBorder(int x, int y, int w, int h, int argb, int thickness) {
+                if (argb == 0xFF3B424D && thickness == 1 && w >= 30 && h >= 40) {
+                    menuBorderLayer[0] = layer[0];
+                    menuBorderRect[0] = x;
+                    menuBorderRect[1] = y;
+                    menuBorderRect[2] = w;
+                    menuBorderRect[3] = h;
+                }
+            }
+            @Override public void drawLine(int x1, int y1, int x2, int y2, int argb) {}
+            @Override public void drawText(String text, int x, int y, int argb, boolean shadow) {}
+            @Override public int measureTextWidth(String text) { return text == null ? 0 : text.length() * 6; }
+            @Override public int getFontHeight() { return 9; }
+            @Override public void enableScissor(int x, int y, int w, int h) {}
+            @Override public void disableScissor() {}
+            @Override public void pushMatrix() {}
+            @Override public void popMatrix() {}
+            @Override public void translate(float x, float y) {}
+            @Override public void scale(float sx, float sy) {}
+            @Override public void nextLayer() { layer[0]++; }
+        };
+
+        controller.render(spyRc, 1000, 600, 900, 500);
+        int canvasLeft = controller.getCanvasLeft();
+        ParamSlot trigger = controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots.get(0);
+        assertEquals(ParamSlot.ParamKind.DROPDOWN, trigger.getKind());
+
+        // 1. Click trigger opens dropdown popup
+        host.playedSounds.clear();
+        controller.mouseClicked(canvasLeft + trigger.getBounds().centerX(), trigger.getBounds().centerY(), 0);
+        controller.mouseReleased(canvasLeft + trigger.getBounds().centerX(), trigger.getBounds().centerY(), 0);
+        assertTrue(controller.isDropdownOpen());
+        assertTrue(host.playedSounds.contains(UiSoundEvent.BUTTON_CLICK));
+
+        // 2. Render popup and verify nextLayer + 1px inset backdrop + max 6 visible rows (96px)
+        layer[0] = 0;
+        menuBackdropLayer[0] = -1;
+        menuBorderLayer[0] = -1;
+        controller.render(spyRc, 1000, 600, 900, 500);
+        Rect mr = controller.getDropdownMenuRect();
+        assertEquals(96, mr.h);
+        assertTrue(menuBackdropLayer[0] >= 1);
+        assertTrue(menuBorderLayer[0] > menuBackdropLayer[0]);
+        assertEquals(menuBorderRect[0] + 1, menuBackdropRect[0]);
+        assertEquals(menuBorderRect[1] + 1, menuBackdropRect[1]);
+        assertEquals(menuBorderRect[2] - 2, menuBackdropRect[2]);
+        assertEquals(menuBorderRect[3] - 2, menuBackdropRect[3]);
+
+        // 3. Scrolling inside dropdown updates scroll without zooming canvas
+        float zoomBefore = controller.getViewport().getZoom();
+        controller.mouseScrolled(mr.centerX(), mr.centerY(), -1.0);
+        assertEquals(1, controller.getActiveDropdownScroll());
+        assertEquals(zoomBefore, controller.getViewport().getZoom(), 1e-5f);
+
+        // 4. Keyboard Down + Enter selects MAX_HEALTH and pushes Undo snapshot
+        controller.keyPressed(UiKeyCodes.KEY_DOWN, 0);
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        assertFalse(controller.isDropdownOpen());
+        assertEquals("MAX_HEALTH", playerExpr.getInfoProp());
+        controller.performUndo();
+        assertEquals("HEALTH", controller.getDocument().getFloatingExprs().get(0).getExpr().getInfoProp());
+
+        // 5. Clicking outside closes dropdown without panning canvas
+        controller.render(spyRc, 1000, 600, 900, 500);
+        trigger = controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots.get(0);
+        controller.mouseClicked(canvasLeft + trigger.getBounds().centerX(), trigger.getBounds().centerY(), 0);
+        assertTrue(controller.isDropdownOpen());
+        double panXBefore = controller.getViewport().getPanX();
+        controller.mouseClicked(950, 550, 0);
+        controller.mouseDragged(900, 550, 0, -50, 0);
+        assertFalse(controller.isDropdownOpen());
+        assertEquals(panXBefore, controller.getViewport().getPanX(), 1e-5);
+    }
+
+    @Test
+    void slotAndItemInformationExprsAcceptNestedVariableExprs() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+
+        EditorExpr slotExpr = new EditorExpr(ExprOp.INFO_SLOT);
+        slotExpr.setIndexExpr(EditorExpr.number(0));
+        slotExpr.setInfoProp("ITEM_ID");
+
+        EditorExpr itemExpr = new EditorExpr(ExprOp.INFO_ITEM);
+        itemExpr.setItemIdExpr(EditorExpr.string("minecraft:torch"));
+        itemExpr.setInfoProp("COOLDOWN");
+
+        FloatingExpr slotFe = new FloatingExpr(240, 120, slotExpr);
+        FloatingExpr itemFe = new FloatingExpr(240, 180, itemExpr);
+        FloatingExpr varIFe = new FloatingExpr(420, 120, EditorExpr.getVar("i"));
+        FloatingExpr varItemFe = new FloatingExpr(420, 180, EditorExpr.getVar("itemName"));
+        controller.getDocument().getFloatingExprs().add(slotFe);
+        controller.getDocument().getFloatingExprs().add(itemFe);
+        controller.getDocument().getFloatingExprs().add(varIFe);
+        controller.getDocument().getFloatingExprs().add(varItemFe);
+
+        MockRenderContext rc = new MockRenderContext();
+        controller.render(rc, 1000, 600, 900, 500);
+        int canvasLeft = controller.getCanvasLeft();
+
+        // Drag GET_VAR("i") into INFO_SLOT.indexExpr
+        Rect varIBounds = controller.getLastLayout().floatingExprs.get(2).exprLayout.bounds;
+        Rect slotChildBounds = controller.getLastLayout().floatingExprs.get(0).exprLayout.childExprs.get(0).bounds;
+        controller.mouseClicked(canvasLeft + varIBounds.centerX(), varIBounds.centerY(), 0);
+        controller.mouseDragged(canvasLeft + slotChildBounds.centerX(), slotChildBounds.centerY(), 0,
+                slotChildBounds.centerX() - varIBounds.centerX(), slotChildBounds.centerY() - varIBounds.centerY());
+        controller.mouseReleased(canvasLeft + slotChildBounds.centerX(), slotChildBounds.centerY(), 0);
+        assertEquals(ExprOp.GET_VAR, slotExpr.getIndexExpr().getOp());
+        assertEquals("i", slotExpr.getIndexExpr().getName());
+
+        // Drag GET_VAR("itemName") into INFO_ITEM.itemIdExpr
+        controller.render(rc, 1000, 600, 900, 500);
+        Rect varItemBounds = controller.getLastLayout().floatingExprs.get(2).exprLayout.bounds;
+        Rect itemChildBounds = controller.getLastLayout().floatingExprs.get(1).exprLayout.childExprs.get(0).bounds;
+        controller.mouseClicked(canvasLeft + varItemBounds.centerX(), varItemBounds.centerY(), 0);
+        controller.mouseDragged(canvasLeft + itemChildBounds.centerX(), itemChildBounds.centerY(), 0,
+                itemChildBounds.centerX() - varItemBounds.centerX(), itemChildBounds.centerY() - varItemBounds.centerY());
+        controller.mouseReleased(canvasLeft + itemChildBounds.centerX(), itemChildBounds.centerY(), 0);
+        assertEquals(ExprOp.GET_VAR, itemExpr.getItemIdExpr().getOp());
+        assertEquals("itemName", itemExpr.getItemIdExpr().getName());
+
+        // Clean layout & IR round-trip
+        controller.render(rc, 1000, 600, 900, 500);
+        EditorBlock b1 = new EditorBlock("b_slot", BlockOp.SET_VAR);
+        b1.setVarName("s");
+        b1.setValueExpr(slotExpr.deepCopy());
+        EditorBlock b2 = new EditorBlock("b_item", BlockOp.SET_VAR);
+        b2.setVarName("cd");
+        b2.setValueExpr(itemExpr.deepCopy());
+        controller.getDocument().getThreads().get(0).getBody().add(b1);
+        controller.getDocument().getThreads().get(0).getBody().add(b2);
+
+        String json = IrSerializer.serialize(controller.getDocument().toScriptIr());
+        ScriptIr roundTripped = IrParser.parse(json);
+        assertEquals(ExprOp.GET_VAR, roundTripped.getThreads().get(0).getBody().get(0).getValueExpr().getIndexExpr().getOp());
+        assertEquals("i", roundTripped.getThreads().get(0).getBody().get(0).getValueExpr().getIndexExpr().getName());
+        assertEquals(ExprOp.GET_VAR, roundTripped.getThreads().get(0).getBody().get(1).getValueExpr().getItemIdExpr().getOp());
+        assertEquals("itemName", roundTripped.getThreads().get(0).getBody().get(1).getValueExpr().getItemIdExpr().getName());
+    }
+
+    @Test
+    void capsuleEndingWithDropdownGetsSchemeBRightPaddingAndPopupMatchesCanvasZoom() {
+        BlockLayoutEngine engine = new BlockLayoutEngine();
+        MockRenderContext rc = new MockRenderContext();
+
+        EditorExpr playerExpr = new EditorExpr(ExprOp.INFO_PLAYER);
+        playerExpr.setInfoProp("HEALTH");
+        BlockLayoutEngine.ExprLayout playerLayout = engine.layoutPrototypeExpr(playerExpr, 0, 0, rc);
+        assertEquals(19, playerLayout.bounds.h);
+        ParamSlot playerDd = playerLayout.ownSlots.get(0);
+        assertEquals(10, playerLayout.bounds.right() - playerDd.getBounds().right());
+
+        EditorExpr blockAtExpr = new EditorExpr(ExprOp.INFO_BLOCK_AT);
+        EditorExpr vec = new EditorExpr(ExprOp.CONST_VEC3);
+        vec.setXExpr(EditorExpr.number(0));
+        vec.setYExpr(EditorExpr.number(0));
+        vec.setZExpr(EditorExpr.number(0));
+        blockAtExpr.setLeft(vec);
+        blockAtExpr.setInfoProp("BLOCK_ID");
+        BlockLayoutEngine.ExprLayout blockAtLayout = engine.layoutPrototypeExpr(blockAtExpr, 0, 0, rc);
+        assertEquals(23, blockAtLayout.bounds.h);
+        ParamSlot blockAtDd = null;
+        for (ParamSlot s : blockAtLayout.ownSlots) {
+            if (s.getKind() == ParamSlot.ParamKind.DROPDOWN) {
+                blockAtDd = s;
+                break;
+            }
+        }
+        assertNotNull(blockAtDd);
+        assertEquals(12, blockAtLayout.bounds.right() - blockAtDd.getBounds().right());
+
+        // INFO_TARGET ends with a round distance capsule, not a dropdown -> keeps standard 7px padding
+        EditorExpr targetExpr = new EditorExpr(ExprOp.INFO_TARGET);
+        targetExpr.setInfoProp("BLOCK_ID");
+        targetExpr.setMaxDistanceExpr(EditorExpr.number(5));
+        BlockLayoutEngine.ExprLayout targetLayout = engine.layoutPrototypeExpr(targetExpr, 0, 0, rc);
+        BlockLayoutEngine.ExprLayout distChild = targetLayout.childExprs.get(0);
+        assertEquals(7, targetLayout.bounds.right() - distChild.bounds.right());
+
+        // Popup scales 1:1 with viewport zoom (2.0x) and widths to longest option + scrollbar
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(100, 80, playerExpr));
+        controller.getViewport().setZoom(2.0f);
+
+        final List<Float> recordedScales = new ArrayList<Float>();
+        final int[] popupLayer = new int[]{0};
+        final int[] popupBackdropLayer = new int[]{-1};
+        final int[] popupBorderLayer = new int[]{-1};
+        final float[] popupScaleUsed = new float[]{-1f};
+        final float[] activeScale = new float[]{1.0f};
+        IRenderContext spyRc = new IRenderContext() {
+            @Override
+            public void fillRect(int x, int y, int w, int h, int argb) {
+                if (argb == 0xFF1E2228 && w >= 20 && h >= 40) {
+                    popupBackdropLayer[0] = popupLayer[0];
+                    popupScaleUsed[0] = activeScale[0];
+                }
+            }
+            @Override
+            public void drawBorder(int x, int y, int w, int h, int argb, int thickness) {
+                if (argb == 0xFF3B424D && thickness == 1 && w >= 20 && h >= 40) {
+                    popupBorderLayer[0] = popupLayer[0];
+                }
+            }
+            @Override public void drawLine(int x1, int y1, int x2, int y2, int argb) {}
+            @Override public void drawText(String text, int x, int y, int argb, boolean shadow) {}
+            @Override public int measureTextWidth(String text) { return text == null ? 0 : text.length() * 6; }
+            @Override public int getFontHeight() { return 9; }
+            @Override public void enableScissor(int x, int y, int w, int h) {}
+            @Override public void disableScissor() {}
+            @Override public void pushMatrix() {}
+            @Override public void popMatrix() { activeScale[0] = 1.0f; }
+            @Override public void translate(float x, float y) {}
+            @Override
+            public void scale(float sx, float sy) {
+                recordedScales.add(sx);
+                activeScale[0] = sx;
+            }
+            @Override public void nextLayer() { popupLayer[0]++; }
+        };
+
+        controller.render(spyRc, 1000, 700, 900, 500);
+        int canvasLeft = controller.getCanvasLeft();
+        ParamSlot trigger = controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots.get(0);
+        double sx = controller.getViewport().worldToScreenX(trigger.getBounds().centerX(), canvasLeft);
+        double sy = controller.getViewport().worldToScreenY(trigger.getBounds().centerY(), 0);
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isDropdownOpen());
+
+        popupLayer[0] = 0;
+        popupBackdropLayer[0] = -1;
+        popupBorderLayer[0] = -1;
+        popupScaleUsed[0] = -1f;
+        recordedScales.clear();
+        controller.render(spyRc, 1000, 700, 900, 500);
+
+        assertEquals(2.0f, popupScaleUsed[0], 1e-4f);
+        assertTrue(popupBackdropLayer[0] >= 1);
+        assertTrue(popupBorderLayer[0] > popupBackdropLayer[0]);
+
+        Rect mr = controller.getDropdownMenuRect();
+        assertEquals(192, mr.h); // 6 rows * 16px * 2.0x zoom
+        int expectedLongestLogicalW = 3 + 13 + spyRc.measureTextWidth("最大生命") + 8 + 6;
+        // INFO_PLAYER options have max 4 CJK chars ("最大生命" / "吸收护盾" / "经验等级" etc.), so widest row = max(trigger.w, expectedLongestLogicalW)
+        int expectedScreenW = (int) Math.round(Math.max(trigger.getBounds().w, expectedLongestLogicalW) * 2.0f);
+        assertEquals(expectedScreenW, mr.w);
+        assertTrue(mr.w > (int) Math.round(trigger.getBounds().w * 2.0f));
+
+        // Click row index 2 ("ABSORPTION") at 2.0x zoom
+        int clickY = mr.y + (int) Math.round((2 * 16 + 8) * 2.0f);
+        controller.mouseClicked(mr.centerX(), clickY, 0);
+        assertFalse(controller.isDropdownOpen());
+        assertEquals("ABSORPTION", playerExpr.getInfoProp());
+    }
+
+    @Test
+    void actionsPaletteHas19EntriesFollowingSchemeBAndSquareDropdownsWork() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        ToolboxPalette palette = controller.getPalette();
+        palette.setSelectedCategory(ToolboxPalette.Category.ACTIONS);
+        List<ToolboxPalette.PaletteEntry> entries = palette.getEntriesForSelectedCategory();
+        assertEquals(23, entries.size());
+
+        // Verify every action block obeys Scheme B (21px row height, 15px inner dropdown/key_capture controls)
+        BlockLayoutEngine engine = new BlockLayoutEngine();
+        MockRenderContext rc = new MockRenderContext();
+        for (ToolboxPalette.PaletteEntry e : entries) {
+            EditorBlock b = e.instantiateBlock();
+            assertNotNull(b);
+            BlockLayoutEngine.BlockLayout bl = engine.layoutPrototypeBlock(b, 0, 0, rc).get(0);
+            int expectedH = (b.getOp() == BlockOp.LOOK_AT
+                    || b.getOp() == BlockOp.INTERACT_BLOCK
+                    || b.getOp() == BlockOp.BARITONE_GOTO) ? 25 : 21;
+            assertEquals(expectedH, bl.headerBounds.h, "Action block height mismatch for: " + e.getLabel());
+            for (ParamSlot s : bl.paramSlots) {
+                if (s.getKind() == ParamSlot.ParamKind.DROPDOWN || s.getKind() == ParamSlot.ParamKind.KEY_CAPTURE) {
+                    assertEquals(15, s.getBounds().h, "Control must be 15px tall: " + e.getLabel());
+                }
+            }
+        }
+
+        // Test opening and changing a square block dropdown via keyboard + undo/redo
+        EditorBlock chatBlk = new EditorBlock("chat1", BlockOp.CHAT_ACTION);
+        chatBlk.setActionMode("SEND_CHAT");
+        chatBlk.setValueExpr(EditorExpr.string("hi"));
+        controller.getDocument().getThreads().get(0).getBody().add(chatBlk);
+        controller.render(rc, 1000, 600, 900, 500);
+
+        ParamSlot chatModeDd = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == chatBlk && s.getKind() == ParamSlot.ParamKind.DROPDOWN) {
+                chatModeDd = s;
+                break;
+            }
+        }
+        assertNotNull(chatModeDd);
+        int cl = controller.getCanvasLeft();
+        double sx = controller.getViewport().worldToScreenX(chatModeDd.getBounds().centerX(), cl);
+        double sy = controller.getViewport().worldToScreenY(chatModeDd.getBounds().centerY(), 0);
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isDropdownOpen());
+        controller.keyPressed(UiKeyCodes.KEY_DOWN, 0);
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        assertFalse(controller.isDropdownOpen());
+        assertEquals("RUN_COMMAND", chatBlk.getActionMode());
+
+        // Undo reverts dropdown change
+        controller.performUndo();
+        EditorBlock afterUndo = controller.getDocument().getThreads().get(0).getBody().get(
+                controller.getDocument().getThreads().get(0).getBody().size() - 1);
+        assertEquals("SEND_CHAT", afterUndo.getActionMode());
+    }
+
+    @Test
+    void rawKeyCaptureRecordsChordComboEscAndCancelsOnOutsideClick() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        EditorBlock rawBlk = new EditorBlock("rk1", BlockOp.RAW_KEY);
+        rawBlk.setKeyCombo("W");
+        rawBlk.setActionMode("TAP");
+        controller.getDocument().getThreads().get(0).getBody().add(rawBlk);
+        controller.render(rc, 1000, 600, 900, 500);
+
+        ParamSlot capSlot = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == rawBlk && s.getKind() == ParamSlot.ParamKind.KEY_CAPTURE) {
+                capSlot = s;
+                break;
+            }
+        }
+        assertNotNull(capSlot);
+        int cl = controller.getCanvasLeft();
+        double sx = controller.getViewport().worldToScreenX(capSlot.getBounds().centerX(), cl);
+        double sy = controller.getViewport().worldToScreenY(capSlot.getBounds().centerY(), 0);
+
+        // 1. Record Ctrl+M chord
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isKeyCaptureActive());
+        controller.keyPressed(UiKeyCodes.KEY_LEFT_CONTROL, 0);
+        controller.keyPressed('M', 0);
+        controller.keyReleased('M', 0);
+        assertFalse(controller.isKeyCaptureActive());
+        assertEquals("LCTRL+M", rawBlk.getKeyCombo());
+
+        // 2. Capture Escape directly without closing editor
+        controller.render(rc, 1000, 600, 900, 500);
+        capSlot = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == rawBlk && s.getKind() == ParamSlot.ParamKind.KEY_CAPTURE) {
+                capSlot = s;
+                break;
+            }
+        }
+        sx = controller.getViewport().worldToScreenX(capSlot.getBounds().centerX(), cl);
+        sy = controller.getViewport().worldToScreenY(capSlot.getBounds().centerY(), 0);
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isKeyCaptureActive());
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        controller.keyReleased(UiKeyCodes.KEY_ESCAPE, 0);
+        assertEquals("ESC", rawBlk.getKeyCombo());
+
+        // 3. Click outside cancels without overwriting
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isKeyCaptureActive());
+        controller.mouseClicked(950, 550, 0);
+        assertFalse(controller.isKeyCaptureActive());
+        assertEquals("ESC", rawBlk.getKeyCombo());
+    }
+
+    @Test
+    void baritonePaletteEntriesAreLockedGrayedOutWhenUnavailableAndUnlockWhenAvailable() {
+        MockEditorHost host = new MockEditorHost();
+        host.baritoneAvailable = false;
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+        controller.render(rc, 1000, 700, 0, 0);
+
+        // Switch to ACTIONS tab and scroll to bottom where Baritone entries live
+        Rect actionsRail = controller.getRailTabRect(BlockEditorController.RailTab.ACTIONS);
+        controller.mouseClicked(actionsRail.centerX(), actionsRail.centerY(), 0);
+        controller.mouseReleased(actionsRail.centerX(), actionsRail.centerY(), 0);
+        controller.render(rc, 1000, 700, 0, 0);
+        controller.mouseScrolled(120, 300, -30);
+        controller.render(rc, 1000, 700, 0, 0);
+
+        int bTaskIdx = findPaletteEntryIndex(controller, "baritone task");
+        assertTrue(bTaskIdx >= 0);
+        Rect bTaskRect = controller.getPaletteEntryRect(bTaskIdx);
+        assertNotNull(bTaskRect);
+
+        // Hover shows unlock requirement in tooltip
+        controller.render(rc, 1000, 700, bTaskRect.centerX(), bTaskRect.centerY());
+        assertTrue(controller.getHoveredTooltipDescription().contains("Baritone"));
+
+        // Drag attempt while unavailable is blocked with ERROR_BEEP
+        int stacksBefore = controller.getDocument().getFloatingStacks().size();
+        host.playedSounds.clear();
+        controller.mouseClicked(bTaskRect.centerX(), bTaskRect.centerY(), 0);
+        controller.mouseDragged(650, 350, 0, 650 - bTaskRect.centerX(), 350 - bTaskRect.centerY());
+        controller.mouseReleased(650, 350, 0);
+        assertEquals(stacksBefore, controller.getDocument().getFloatingStacks().size());
+        assertTrue(host.playedSounds.contains(UiSoundEvent.ERROR_BEEP));
+
+        // When Baritone becomes available, dragging succeeds
+        host.baritoneAvailable = true;
+        controller.render(rc, 1000, 700, 0, 0);
+        bTaskRect = controller.getPaletteEntryRect(bTaskIdx);
+        controller.mouseClicked(bTaskRect.centerX(), bTaskRect.centerY(), 0);
+        controller.mouseDragged(650, 350, 0, 650 - bTaskRect.centerX(), 350 - bTaskRect.centerY());
+        controller.mouseReleased(650, 350, 0);
+        assertEquals(stacksBefore + 1, controller.getDocument().getFloatingStacks().size());
+        assertEquals(BlockOp.BARITONE_TASK, controller.getDocument().getFloatingStacks().get(stacksBefore).getBlocks().get(0).getOp());
+    }
+
+    @Test
+    void escOpensExitConfirmDialogWithSaveDiscardCancelOptions() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+        controller.render(rc, 1000, 600, 500, 300);
+
+        // 0. Unmodified document closes directly on ESC without prompting
+        assertFalse(controller.hasUnsavedChanges());
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertTrue(host.closed);
+        assertFalse(controller.isExitConfirmDialogOpen());
+
+        // Make a modification so the document becomes dirty
+        host.closed = false;
+        controller.getUndoRedo().pushSnapshot(controller.getDocument());
+        controller.getDocument().getThreads().get(0).setPriority(3);
+        assertTrue(controller.hasUnsavedChanges());
+        controller.render(rc, 1000, 600, 500, 300);
+
+        // 1. Pressing ESC when dirty and no popup is open opens the exit confirm dialog
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertFalse(host.closed);
+        assertTrue(controller.isExitConfirmDialogOpen());
+        rc.resetCounts();
+        controller.render(rc, 1000, 600, 500, 300);
+        assertTrue(rc.drawnTexts.contains("保存"));
+        assertTrue(rc.drawnTexts.contains("不保存"));
+        assertTrue(rc.drawnTexts.contains("取消"));
+
+        // 2. Pressing ESC again dismisses the dialog without closing editor
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertFalse(controller.isExitConfirmDialogOpen());
+        assertFalse(host.closed);
+
+        // 3. Clicking "取消" dismisses without saving or closing
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        controller.render(rc, 1000, 600, 500, 300);
+        Rect cancelRect = controller.getExitDialogCancelRect();
+        controller.mouseClicked(cancelRect.centerX(), cancelRect.centerY(), 0);
+        assertFalse(controller.isExitConfirmDialogOpen());
+        assertFalse(host.closed);
+        assertTrue(host.savedJson.isEmpty());
+
+        // 4. Clicking "不保存" closes editor without saving
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        controller.render(rc, 1000, 600, 500, 300);
+        Rect discardRect = controller.getExitDialogDiscardRect();
+        controller.mouseClicked(discardRect.centerX(), discardRect.centerY(), 0);
+        assertFalse(controller.isExitConfirmDialogOpen());
+        assertTrue(host.closed);
+        assertTrue(host.savedJson.isEmpty());
+
+        // 5. Clicking "保存" saves+activates script and closes editor (clearing dirty state)
+        host.closed = false;
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        controller.render(rc, 1000, 600, 500, 300);
+        Rect saveRect = controller.getExitDialogSaveRect();
+        controller.mouseClicked(saveRect.centerX(), saveRect.centerY(), 0);
+        assertFalse(controller.isExitConfirmDialogOpen());
+        assertTrue(host.closed);
+        assertFalse(host.savedJson.isEmpty());
+        assertEquals("my_macro.json", host.activeFile);
+        assertFalse(controller.hasUnsavedChanges());
+
+        // 5b. Editing and then undoing back to clean state closes directly without dialog
+        host.closed = false;
+        controller.getUndoRedo().pushSnapshot(controller.getDocument());
+        controller.getDocument().getThreads().get(0).setPriority(9);
+        assertTrue(controller.hasUnsavedChanges());
+        controller.keyPressed(UiKeyCodes.KEY_Z, UiKeyCodes.MOD_CONTROL);
+        assertFalse(controller.hasUnsavedChanges());
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertTrue(host.closed);
+        assertFalse(controller.isExitConfirmDialogOpen());
+
+        // 6. ESC inside dropdown closes dropdown first without opening exit confirm dialog
+        host.closed = false;
+        EditorExpr playerExpr = new EditorExpr(ExprOp.INFO_PLAYER);
+        playerExpr.setInfoProp("HEALTH");
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(240, 120, playerExpr));
+        controller.render(rc, 1000, 600, 500, 300);
+        int cl = controller.getCanvasLeft();
+        ParamSlot dd = controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots.get(0);
+        controller.mouseClicked(cl + dd.getBounds().centerX(), dd.getBounds().centerY(), 0);
+        assertTrue(controller.isDropdownOpen());
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertFalse(controller.isDropdownOpen());
+        assertFalse(controller.isExitConfirmDialogOpen());
+        assertFalse(host.closed);
+    }
+
+    @Test
+    void isKeyDownUsesPhysicalKeyCaptureForSingleKeyChordAndEsc() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        EditorExpr kd = new EditorExpr(ExprOp.IS_KEY_DOWN);
+        kd.setKeyCombo("W");
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(220, 140, kd));
+        controller.render(rc, 1000, 600, 900, 500);
+
+        int cl = controller.getCanvasLeft();
+        ParamSlot capSlot = controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots.get(0);
+        assertEquals(ParamSlot.ParamKind.KEY_CAPTURE, capSlot.getKind());
+
+        // Record Ctrl+M chord
+        double sx = cl + capSlot.getBounds().centerX();
+        double sy = capSlot.getBounds().centerY();
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isKeyCaptureActive());
+        controller.keyPressed(UiKeyCodes.KEY_LEFT_CONTROL, 0);
+        controller.keyPressed('M', 0);
+        controller.keyReleased('M', 0);
+        assertFalse(controller.isKeyCaptureActive());
+        assertEquals("LCTRL+M", kd.getKeyCombo());
+
+        // Record ESC directly without opening exit confirm dialog
+        controller.render(rc, 1000, 600, 900, 500);
+        capSlot = controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots.get(0);
+        sx = cl + capSlot.getBounds().centerX();
+        sy = capSlot.getBounds().centerY();
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isKeyCaptureActive());
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        controller.keyReleased(UiKeyCodes.KEY_ESCAPE, 0);
+        assertEquals("ESC", kd.getKeyCombo());
+        assertFalse(controller.isExitConfirmDialogOpen());
+
+        // Outside click cancels without overwriting
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+        assertTrue(controller.isKeyCaptureActive());
+        controller.mouseClicked(950, 550, 0);
+        assertFalse(controller.isKeyCaptureActive());
+        assertEquals("ESC", kd.getKeyCombo());
+
+        // IR round-trip emits "combo"
+        EditorBlock b = new EditorBlock("b_if", BlockOp.IF);
+        b.setCondition(kd.deepCopy());
+        controller.getDocument().getThreads().get(0).getBody().add(b);
+        String json = IrSerializer.serialize(controller.getDocument().toScriptIr());
+        assertTrue(json.contains("\"combo\": \"ESC\""));
+        ScriptIr parsed = IrParser.parse(json);
+        assertEquals("ESC", parsed.getThreads().get(0).getBody().get(0).getCondition().getKeyCombo());
+    }
+
+    @Test
+    void chineseGameIdAutocompletePopupMatchesSelectsAndRespectsCategories() {
+        MockEditorHost host = new MockEditorHost();
+        host.mockSuggestions.add(new com.macroblocks.uicore.editor.GameIdSuggestion("minecraft:poison", "中毒", "效果"));
+        host.mockSuggestions.add(new com.macroblocks.uicore.editor.GameIdSuggestion("minecraft:speed", "迅捷", "效果"));
+        host.mockSuggestions.add(new com.macroblocks.uicore.editor.GameIdSuggestion("minecraft:diamond_ore", "钻石矿石", "方块"));
+        host.mockSuggestions.add(new com.macroblocks.uicore.editor.GameIdSuggestion("minecraft:deepslate_diamond_ore", "深层钻石矿石", "方块"));
+        host.mockSuggestions.add(new com.macroblocks.uicore.editor.GameIdSuggestion("minecraft:torch", "火把", "物品"));
+        host.mockSuggestions.add(new com.macroblocks.uicore.editor.GameIdSuggestion("minecraft:zombie", "僵尸", "实体"));
+
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        EditorExpr hasEffect = new EditorExpr(ExprOp.INFO_HAS_EFFECT);
+        hasEffect.setItemIdExpr(EditorExpr.string("minecraft:speed"));
+        EditorExpr findBlock = new EditorExpr(ExprOp.INFO_FIND_BLOCK);
+        findBlock.setItemIdExpr(EditorExpr.string("minecraft:stone"));
+        findBlock.setMaxDistanceExpr(EditorExpr.number(16));
+        EditorExpr eqMain = new EditorExpr(ExprOp.EQ);
+        EditorExpr hand = new EditorExpr(ExprOp.INFO_HAND);
+        hand.setInfoProp("MAIN_ITEM");
+        eqMain.setLeft(hand);
+        eqMain.setRight(null); // empty slot beside INFO_HAND(MAIN_ITEM) -> ITEM autocomplete
+
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(240, 100, hasEffect));
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(240, 160, findBlock));
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(240, 220, eqMain));
+        controller.render(rc, 1000, 600, 900, 500);
+        int cl = controller.getCanvasLeft();
+
+        // 1. INFO_HAS_EFFECT: click string slot, type Chinese "中毒", Enter selects "minecraft:poison"
+        Rect effSlotBounds = controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots.get(0).getBounds();
+        controller.mouseClicked(cl + effSlotBounds.centerX(), effSlotBounds.centerY(), 0);
+        controller.mouseReleased(cl + effSlotBounds.centerX(), effSlotBounds.centerY(), 0);
+        assertEquals(com.macroblocks.uicore.editor.GameIdCategory.EFFECT, host.lastSuggestCategory);
+        controller.getInlineEditor().replaceAllText("中毒");
+        controller.charTyped(' '); // trigger refresh or backspace
+        controller.keyPressed(UiKeyCodes.KEY_BACKSPACE, 0);
+        assertTrue(controller.isSuggestPopupOpen());
+        assertEquals(1, controller.getActiveSuggestions().size());
+        assertEquals("minecraft:poison", controller.getActiveSuggestions().get(0).id);
+        controller.render(rc, 1000, 600, 900, 500);
+        assertTrue(controller.getSuggestMenuRect().h > 0);
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        assertFalse(controller.isSuggestPopupOpen());
+        assertFalse(controller.getInlineEditor().isActive());
+        assertEquals("minecraft:poison", hasEffect.getItemIdExpr().getStringValue());
+
+        // Undo reverts back to minecraft:speed
+        controller.performUndo();
+        assertEquals("minecraft:speed", controller.getDocument().getFloatingExprs().get(0).getExpr().getItemIdExpr().getStringValue());
+
+        // 2. INFO_FIND_BLOCK: type "钻石", Down navigates to 2nd option, Tab selects it
+        controller.render(rc, 1000, 600, 900, 500);
+        Rect blockSlotBounds = controller.getLastLayout().floatingExprs.get(1).exprLayout.ownSlots.get(0).getBounds();
+        controller.mouseClicked(cl + blockSlotBounds.centerX(), blockSlotBounds.centerY(), 0);
+        controller.mouseReleased(cl + blockSlotBounds.centerX(), blockSlotBounds.centerY(), 0);
+        assertEquals(com.macroblocks.uicore.editor.GameIdCategory.BLOCK, host.lastSuggestCategory);
+        controller.getInlineEditor().replaceAllText("");
+        controller.charTyped('钻');
+        controller.charTyped('石');
+        assertEquals(2, controller.getActiveSuggestions().size());
+        controller.keyPressed(UiKeyCodes.KEY_DOWN, 0);
+        assertEquals(1, controller.getActiveSuggestHighlight());
+        controller.keyPressed(UiKeyCodes.KEY_TAB, 0);
+        assertEquals("minecraft:deepslate_diamond_ore",
+                controller.getDocument().getFloatingExprs().get(1).getExpr().getItemIdExpr().getStringValue());
+
+        // 3. Empty right slot of INFO_HAND(MAIN_ITEM) = [ ] opens ITEM autocomplete and click commits
+        controller.render(rc, 1000, 600, 900, 500);
+        ParamSlot eqRightSlot = controller.getLastLayout().floatingExprs.get(2).exprLayout.ownSlots.get(1);
+        assertEquals(com.macroblocks.uicore.editor.GameIdCategory.ITEM, eqRightSlot.getGameIdCategory());
+        controller.mouseClicked(cl + eqRightSlot.getBounds().centerX(), eqRightSlot.getBounds().centerY(), 0);
+        controller.mouseReleased(cl + eqRightSlot.getBounds().centerX(), eqRightSlot.getBounds().centerY(), 0);
+        assertTrue(controller.isSuggestPopupOpen());
+        controller.render(rc, 1000, 600, 900, 500);
+        Rect mr = controller.getSuggestMenuRect();
+        controller.mouseClicked(mr.centerX(), mr.y + 8, 0);
+        assertFalse(controller.isSuggestPopupOpen());
+        assertEquals("minecraft:torch",
+                controller.getDocument().getFloatingExprs().get(2).getExpr().getRight().getStringValue());
+
+        // 4. LOG block does NOT trigger Game ID autocomplete
+        EditorBlock logBlk = new EditorBlock("log1", BlockOp.LOG);
+        logBlk.setValueExpr(EditorExpr.string("hello"));
+        controller.getDocument().getThreads().get(0).getBody().add(logBlk);
+        controller.render(rc, 1000, 600, 900, 500);
+        ParamSlot logSlot = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == logBlk && s.getKind() == ParamSlot.ParamKind.EXPR_SLOT) {
+                logSlot = s;
+                break;
+            }
+        }
+        assertNotNull(logSlot);
+        assertEquals(com.macroblocks.uicore.editor.GameIdCategory.NONE, logSlot.getGameIdCategory());
+        controller.mouseClicked(cl + logSlot.getBounds().centerX(), logSlot.getBounds().centerY(), 0);
+        assertFalse(controller.isSuggestPopupOpen());
+    }
+
+    @Test
+    void displayBlockQuickMoveFromLabelAndExpandableTextExprWork() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        // 1. FLOW contains "display ( )"
+        controller.getPalette().setSelectedCategory(ToolboxPalette.Category.FLOW);
+        controller.render(rc, 1000, 600, 0, 0);
+        assertTrue(findPaletteEntryIndex(controller, "display ( )") >= 0);
+
+        // 2. ACTIONS quick move block renders "quick move from"
+        controller.getPalette().setSelectedCategory(ToolboxPalette.Category.ACTIONS);
+        int qmIdx = findPaletteEntryIndex(controller, "quick move from");
+        assertTrue(qmIdx >= 0);
+        controller.getDocument().getThreads().get(0).getBody().add(
+                controller.getPalette().getEntriesForSelectedCategory().get(qmIdx).instantiateBlock());
+        rc.resetCounts();
+        controller.render(rc, 1000, 600, 900, 500);
+        assertTrue(rc.drawnTexts.contains("quick move from"));
+
+        // 3. OPERATORS has "text ( ) ( ) (+)" and clicking (+) expands 2 -> 3 parts, (-) shrinks 3 -> 2 parts
+        controller.getPalette().setSelectedCategory(ToolboxPalette.Category.OPERATORS);
+        int textIdx = findPaletteEntryIndex(controller, "text ( ) ( ) (+)");
+        assertTrue(textIdx >= 0);
+        EditorExpr textExpr = controller.getPalette().getEntriesForSelectedCategory().get(textIdx).instantiateExpr();
+        assertEquals(2, textExpr.getParts().size());
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(240, 200, textExpr));
+        controller.render(rc, 1000, 600, 900, 500);
+        int cl = controller.getCanvasLeft();
+
+        ParamSlot plusSlot = null;
+        for (ParamSlot s : controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots) {
+            if (s.getKind() == ParamSlot.ParamKind.COMPACT_ACTION && "+".equals(s.getTextValue())) {
+                plusSlot = s;
+                break;
+            }
+        }
+        assertNotNull(plusSlot);
+        assertEquals(ParamSlot.SlotShape.RECT, plusSlot.getSlotShape());
+        controller.mouseClicked(cl + plusSlot.getBounds().centerX(), plusSlot.getBounds().centerY(), 0);
+        controller.mouseReleased(cl + plusSlot.getBounds().centerX(), plusSlot.getBounds().centerY(), 0);
+        assertEquals(3, textExpr.getParts().size());
+
+        // IR round-trip preserves 3 parts
+        EditorBlock dispBlk = new EditorBlock("d_txt", BlockOp.DISPLAY);
+        dispBlk.setValueExpr(textExpr.deepCopy());
+        controller.getDocument().getThreads().get(0).getBody().add(dispBlk);
+        String json = IrSerializer.serialize(controller.getDocument().toScriptIr());
+        ScriptIr parsed = IrParser.parse(json);
+        assertEquals(3, parsed.getThreads().get(0).getBody().get(1).getValueExpr().getParts().size());
+
+        // Clicking (-) removes back down to 2
+        controller.render(rc, 1000, 600, 900, 500);
+        ParamSlot minusSlot = null;
+        for (ParamSlot s : controller.getLastLayout().floatingExprs.get(0).exprLayout.ownSlots) {
+            if (s.getKind() == ParamSlot.ParamKind.COMPACT_ACTION && "-".equals(s.getTextValue())) {
+                minusSlot = s;
+                break;
+            }
+        }
+        assertNotNull(minusSlot);
+        assertEquals(ParamSlot.SlotShape.RECT, minusSlot.getSlotShape());
+        controller.mouseClicked(cl + minusSlot.getBounds().centerX(), minusSlot.getBounds().centerY(), 0);
+        controller.mouseReleased(cl + minusSlot.getBounds().centerX(), minusSlot.getBounds().centerY(), 0);
+        assertEquals(2, textExpr.getParts().size());
+    }
+
+    @Test
+    void multiSelectionCtrlToggleRightDragMarqueeAndUnifiedGroupDragWork() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        // Place a FloatingStack at (100, 120) and a FloatingExpr at (120, 180) and another FloatingExpr far away at (420, 320)
+        FloatingStack fs = new FloatingStack(100, 120);
+        EditorBlock b1 = new EditorBlock("ms_b1", BlockOp.YIELD);
+        fs.getBlocks().add(b1);
+        controller.getDocument().getFloatingStacks().add(fs);
+
+        FloatingExpr fe1 = new FloatingExpr(120, 180, EditorExpr.number(7));
+        FloatingExpr fe2 = new FloatingExpr(420, 320, EditorExpr.number(9));
+        controller.getDocument().getFloatingExprs().add(fe1);
+        controller.getDocument().getFloatingExprs().add(fe2);
+
+        controller.render(rc, 1000, 600, 900, 500);
+        int cl = controller.getCanvasLeft();
+
+        // 1. Right-drag marquee that only partially touches fs and fe1 selects BOTH without needing full enclosure
+        double x1 = cl + 80;
+        double y1 = 128;
+        double x2 = cl + 130; // cuts right across middle of fs (w>=52) and fe1 (x=120)
+        double y2 = 188;
+        controller.mouseClicked(x1, y1, 1);
+        controller.mouseDragged(x2, y2, 1, x2 - x1, y2 - y1);
+        assertTrue(controller.isMarqueeActive());
+        assertEquals(2, controller.getTotalSelectedCount());
+        assertTrue(controller.getSelectedBlocks().contains(b1));
+        assertTrue(controller.getSelectedFloatingExprs().contains(fe1));
+        assertFalse(controller.getSelectedFloatingExprs().contains(fe2));
+        controller.mouseReleased(x2, y2, 1);
+
+        // 2. Ctrl+Left-click adds fe2 to existing selection
+        Rect fe2Bounds = controller.getLastLayout().floatingExprs.get(1).exprLayout.bounds;
+        controller.setCtrlHeld(true);
+        controller.mouseClicked(cl + fe2Bounds.centerX(), fe2Bounds.centerY(), 0);
+        controller.mouseReleased(cl + fe2Bounds.centerX(), fe2Bounds.centerY(), 0);
+        assertEquals(3, controller.getTotalSelectedCount());
+        assertTrue(controller.getSelectedFloatingExprs().contains(fe2));
+
+        // 3. Ctrl+Left-click on fe2 again toggles it OFF
+        controller.mouseClicked(cl + fe2Bounds.centerX(), fe2Bounds.centerY(), 0);
+        controller.mouseReleased(cl + fe2Bounds.centerX(), fe2Bounds.centerY(), 0);
+        assertEquals(2, controller.getTotalSelectedCount());
+        assertFalse(controller.getSelectedFloatingExprs().contains(fe2));
+
+        // 4. Ctrl+Right-drag marquee adds fe2 back without clearing fs & fe1
+        double fx1 = cl + 410;
+        double fy1 = 310;
+        double fx2 = cl + 430;
+        double fy2 = 330;
+        controller.mouseClicked(fx1, fy1, 1);
+        controller.mouseDragged(fx2, fy2, 1, fx2 - fx1, fy2 - fy1);
+        controller.mouseReleased(fx2, fy2, 1);
+        controller.setCtrlHeld(false);
+        assertEquals(3, controller.getTotalSelectedCount());
+
+        // 5. Left-drag on selected fe1 moves ALL 3 items rigidly by (+50, +40)
+        double origFsX = fs.getX(), origFsY = fs.getY();
+        double origFe1X = fe1.getX(), origFe1Y = fe1.getY();
+        double origFe2X = fe2.getX(), origFe2Y = fe2.getY();
+        Rect fe1Bounds = controller.getLastLayout().floatingExprs.get(0).exprLayout.bounds;
+        double dragStartX = cl + fe1Bounds.centerX();
+        double dragStartY = fe1Bounds.centerY();
+        controller.mouseClicked(dragStartX, dragStartY, 0);
+        controller.mouseDragged(dragStartX + 50, dragStartY + 40, 0, 50, 40);
+        controller.mouseReleased(dragStartX + 50, dragStartY + 40, 0);
+        assertEquals(origFsX + 50, fs.getX(), 1e-4);
+        assertEquals(origFsY + 40, fs.getY(), 1e-4);
+        assertEquals(origFe1X + 50, fe1.getX(), 1e-4);
+        assertEquals(origFe1Y + 40, fe1.getY(), 1e-4);
+        assertEquals(origFe2X + 50, fe2.getX(), 1e-4);
+        assertEquals(origFe2Y + 40, fe2.getY(), 1e-4);
+
+        // 6. Ctrl+D duplicates all 3 selected items, Delete removes the duplicates, Undo restores
+        controller.render(rc, 1000, 600, 900, 500);
+        controller.keyPressed(UiKeyCodes.KEY_D, UiKeyCodes.MOD_CONTROL);
+        assertEquals(2, controller.getDocument().getFloatingStacks().size());
+        assertEquals(4, controller.getDocument().getFloatingExprs().size());
+        controller.keyPressed(UiKeyCodes.KEY_DELETE, 0);
+        assertEquals(1, controller.getDocument().getFloatingStacks().size());
+        assertEquals(2, controller.getDocument().getFloatingExprs().size());
+
+        // 7. Re-select fs + fe1 via right-drag marquee and drag into left trash zone -> deletes both in one Undo step
+        controller.render(rc, 1000, 600, 900, 500);
+        double tx1 = cl + 140, ty1 = 155, tx2 = cl + 185, ty2 = 230;
+        controller.mouseClicked(tx1, ty1, 1);
+        controller.mouseDragged(tx2, ty2, 1, tx2 - tx1, ty2 - ty1);
+        controller.mouseReleased(tx2, ty2, 1);
+        assertEquals(2, controller.getTotalSelectedCount());
+        double gsX = cl + fs.getX() + 10;
+        double gsY = fs.getY() + 10;
+        controller.mouseClicked(gsX, gsY, 0);
+        controller.mouseDragged(40, 200, 0, 40 - gsX, 200 - gsY);
+        controller.mouseReleased(40, 200, 0);
+        assertEquals(0, controller.getDocument().getFloatingStacks().size());
+        assertEquals(1, controller.getDocument().getFloatingExprs().size());
+        controller.performUndo();
+        assertEquals(1, controller.getDocument().getFloatingStacks().size());
+        assertEquals(2, controller.getDocument().getFloatingExprs().size());
+    }
+
+    @Test
+    void operatorPaletteExposesMathAndVectorDropdownsWithCapClearance() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+        controller.getPalette().setSelectedCategory(ToolboxPalette.Category.OPERATORS);
+
+        assertTrue(findPaletteEntryIndex(controller, "random (0) to (0)") >= 0);
+        assertTrue(findPaletteEntryIndex(controller, "min of (0) and (0)") >= 0);
+        assertTrue(findPaletteEntryIndex(controller, "max of (0) and (0)") >= 0);
+        int mathIdx = findPaletteEntryIndex(controller, "[abs v] of (0)");
+        int vecUIdx = findPaletteEntryIndex(controller, "( ) [length v]");
+        int vecBIdx = findPaletteEntryIndex(controller, "( ) [dot v] ( )");
+        assertTrue(mathIdx >= 0 && vecUIdx >= 0 && vecBIdx >= 0);
+
+        List<ToolboxPalette.PaletteEntry> entries = controller.getPalette().getEntriesForSelectedCategory();
+        EditorExpr mathExpr = entries.get(mathIdx).instantiateExpr();
+        EditorExpr vecUExpr = entries.get(vecUIdx).instantiateExpr();
+        EditorExpr vecBExpr = entries.get(vecBIdx).instantiateExpr();
+
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(200, 100, mathExpr));
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(200, 150, vecUExpr));
+        controller.getDocument().getFloatingExprs().add(new FloatingExpr(200, 200, vecBExpr));
+        controller.render(rc, 1000, 600, 900, 500);
+
+        BlockLayoutEngine.ExprLayout mathLayout = controller.getLastLayout().floatingExprs.get(0).exprLayout;
+        BlockLayoutEngine.ExprLayout vecULayout = controller.getLastLayout().floatingExprs.get(1).exprLayout;
+        BlockLayoutEngine.ExprLayout vecBLayout = controller.getLastLayout().floatingExprs.get(2).exprLayout;
+
+        ParamSlot mathDd = mathLayout.ownSlots.get(0);
+        ParamSlot vecUDd = vecULayout.ownSlots.get(1);
+        ParamSlot vecBDd = vecBLayout.ownSlots.get(1);
+        assertEquals(15, mathDd.getDropdownOptions().size());
+        assertEquals(5, vecUDd.getDropdownOptions().size());
+        assertEquals(9, vecBDd.getDropdownOptions().size());
+
+        // Left-cap clearance for MATH_UNARY and right-cap clearance for VEC3_UNARY
+        int expectedCapPad = Math.max(7, (19 / 2) + 1);
+        assertTrue(mathDd.getBounds().x - mathLayout.bounds.x >= expectedCapPad);
+        assertTrue(vecULayout.bounds.right() - vecUDd.getBounds().right() >= expectedCapPad);
+        // Operator dropdowns retain Operator teal color
+        assertEquals(0xFF1B8EA3, mathLayout.fillColor);
+        assertEquals(0xFF1B8EA3, vecULayout.fillColor);
+        assertEquals(0xFF1B8EA3, vecBLayout.fillColor);
+    }
+
+    private static void typeText(BlockEditorController controller, String text) {
+        for (int i = 0; i < text.length(); i++) {
+            controller.charTyped(text.charAt(i));
+        }
+    }
+
+    private static void clickRectCenter(BlockEditorController controller, Rect r) {
+        controller.mouseClicked(r.x + r.w / 2.0, r.y + r.h / 2.0, 0);
+        controller.mouseReleased(r.x + r.w / 2.0, r.y + r.h / 2.0, 0);
+    }
+
+    @Test
+    void customInstructionWizardCreatesPurpleHatAndWysiwygCallBlock() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        // 1. Switch to CUSTOM tab and click bottom "创建自定义指令" button
+        controller.selectRailTab(BlockEditorController.RailTab.CUSTOM);
+        controller.render(rc, 1000, 600, 900, 500);
+        Rect createBtn = controller.getCreateCustomButtonRect();
+        assertTrue(createBtn.w > 0 && createBtn.h > 0);
+        clickRectCenter(controller, createBtn);
+        assertTrue(controller.isCustomWizardOpen());
+        assertEquals(BlockEditorController.CustomWizardMode.ENTER_NAME, controller.getCustomWizardMode());
+
+        // 2. Step 1: Enter name "abc" -> BUILDER (verify no "例如:" hint text)
+        rc.drawnTexts.clear();
+        controller.render(rc, 1000, 600, 900, 500);
+        for (String drawn : rc.drawnTexts) {
+            assertFalse(drawn.contains("例如:"), "ENTER_NAME modal should not show example hint: " + drawn);
+        }
+        typeText(controller, "abc");
+        clickRectCenter(controller, controller.getWizBtnConfirmRect());
+        assertEquals(BlockEditorController.CustomWizardMode.BUILDER, controller.getCustomWizardMode());
+
+        // 3. Add param "j", text "to", param "k", param "dd", reject duplicate "j", add "j2"
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getWizBtnAddParamRect());
+        assertEquals(BlockEditorController.CustomWizardMode.ADD_PARAM, controller.getCustomWizardMode());
+        rc.drawnTexts.clear();
+        controller.render(rc, 1000, 600, 900, 500);
+        for (String drawn : rc.drawnTexts) {
+            assertFalse(drawn.contains("例如:"), "ADD_PARAM modal should not show example hint: " + drawn);
+        }
+        typeText(controller, "j");
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        assertEquals(BlockEditorController.CustomWizardMode.BUILDER, controller.getCustomWizardMode());
+
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getWizBtnAddTextRect());
+        assertEquals(BlockEditorController.CustomWizardMode.ADD_TEXT, controller.getCustomWizardMode());
+        rc.drawnTexts.clear();
+        controller.render(rc, 1000, 600, 900, 500);
+        for (String drawn : rc.drawnTexts) {
+            assertFalse(drawn.contains("例如:"), "ADD_TEXT modal should not show example hint: " + drawn);
+        }
+        typeText(controller, "to");
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getWizBtnAddParamRect());
+        typeText(controller, "k");
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getWizBtnAddParamRect());
+        typeText(controller, "dd");
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+
+        // Duplicate param "j" should be rejected
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getWizBtnAddParamRect());
+        typeText(controller, "j");
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        assertEquals(BlockEditorController.CustomWizardMode.ADD_PARAM, controller.getCustomWizardMode());
+        assertFalse(controller.getCustomWizardError().isEmpty());
+        // Replace with "j2"
+        controller.keyPressed(UiKeyCodes.KEY_BACKSPACE, 0);
+        typeText(controller, "j2");
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        assertEquals(BlockEditorController.CustomWizardMode.BUILDER, controller.getCustomWizardMode());
+
+        // 4. Click "创建" -> places purple hat on canvas & adds WYSIWYG CALL_CUSTOM in CUSTOM palette
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getWizBtnConfirmRect());
+        assertFalse(controller.isCustomWizardOpen());
+        assertEquals(1, controller.getDocument().getCustomDefs().size());
+
+        controller.render(rc, 1000, 600, 900, 500);
+        BlockLayoutEngine.CustomDefLayout defLayout = controller.getLastLayout().customDefs.get(0);
+        assertEquals("abc", defLayout.customDef.getName());
+        assertEquals(6, defLayout.customDef.getSignatureParts().size());
+        assertEquals(4, defLayout.paramSlots.size());
+        for (ParamSlot ps : defLayout.paramSlots) {
+            assertEquals(ParamSlot.ParamKind.LOCAL_VAR_SOURCE, ps.getKind());
+        }
+
+        // 5. Drag "(j)" param pill out from purple hat -> copies as amber GET_VAR("j") without clearing hat
+        ParamSlot jSlot = defLayout.paramSlots.get(0);
+        assertEquals("j", jSlot.getTextValue());
+        double jx = controller.getCanvasLeft() + jSlot.getBounds().x + jSlot.getBounds().w / 2.0;
+        double jy = jSlot.getBounds().y + jSlot.getBounds().h / 2.0;
+        int exprBefore = controller.getDocument().getFloatingExprs().size();
+        controller.mouseClicked(jx, jy, 0);
+        controller.mouseDragged(jx + 60, jy + 80, 0, 60, 80);
+        controller.mouseReleased(jx + 60, jy + 80, 0);
+        assertEquals(exprBefore + 1, controller.getDocument().getFloatingExprs().size());
+        EditorExpr draggedJ = controller.getDocument().getFloatingExprs().get(exprBefore).getExpr();
+        assertEquals(ExprOp.GET_VAR, draggedJ.getOp());
+        assertEquals("j", draggedJ.getName());
+        assertTrue(draggedJ.isLocalLoopVar());
+        assertEquals("j", controller.getDocument().getCustomDefs().get(0).getParamNames().get(0));
+
+        // 6. Verify CUSTOM palette CALL_CUSTOM("abc") has 4 default "0" argument slots
+        ToolboxPalette.PaletteEntry callEntry = null;
+        for (ToolboxPalette.PaletteEntry entry : controller.getPalette().getEntriesForSelectedCategory()) {
+            if (entry.getKind() == ToolboxPalette.EntryKind.BLOCK && "call abc".equals(entry.getLabel())) {
+                callEntry = entry;
+                break;
+            }
+        }
+        assertNotNull(callEntry, "Expected WYSIWYG CALL_CUSTOM('abc') entry in CUSTOM palette");
+        EditorBlock callInst = callEntry.instantiateBlock();
+        assertEquals(BlockOp.CALL_CUSTOM, callInst.getOp());
+        assertEquals("abc", callInst.getCustomBlockName());
+        assertEquals(4, callInst.getArgs().size());
+        for (EditorExpr arg : callInst.getArgs()) {
+            assertEquals(ExprOp.CONST_NUMBER, arg.getOp());
+            assertEquals(0.0, arg.getNumberValue(), 1e-9);
+        }
+
+        // 7. Attach a body block under the purple hat, save/reload IR round-trip
+        controller.getDocument().getCustomDefs().get(0).getBody().add(new EditorBlock("ret_1", BlockOp.RETURN));
+        String json = IrSerializer.serialize(controller.getDocument().toScriptIr());
+        ScriptIr reloaded = IrParser.parse(json);
+        assertEquals(1, reloaded.getCustomBlocks().size());
+        CustomBlockDef rDef = reloaded.getCustomBlocks().get(0);
+        assertEquals("abc", rDef.getName());
+        assertEquals(6, rDef.getSignatureParts().size());
+        assertEquals(4, rDef.getParams().size());
+        assertEquals(1, rDef.getBody().size());
+        assertEquals(BlockOp.RETURN, rDef.getBody().get(0).getOp());
+        assertTrue(rDef.hasCanvasPos());
+
+        // 8. Select purple hat header, delete with Delete key (unused -> immediate delete & removes palette entry), Undo restores both
+        controller.render(rc, 1000, 600, 900, 500);
+        Rect hatRect = controller.getLastLayout().customDefs.get(0).hatHeaderBounds;
+        double hx = controller.getCanvasLeft() + hatRect.x + 8;
+        double hy = hatRect.y + 8;
+        controller.mouseClicked(hx, hy, 0);
+        controller.mouseReleased(hx, hy, 0);
+        controller.keyPressed(UiKeyCodes.KEY_DELETE, 0);
+        assertFalse(controller.isCustomDeleteConfirmOpen());
+        assertEquals(0, controller.getDocument().getCustomDefs().size());
+        assertTrue(findPaletteEntryIndex(controller, "call abc") < 0);
+        controller.performUndo();
+        assertEquals(1, controller.getDocument().getCustomDefs().size());
+        assertEquals("abc", controller.getDocument().getCustomDefs().get(0).getName());
+        assertTrue(findPaletteEntryIndex(controller, "call abc") >= 0);
+    }
+
+    @Test
+    void deletingCustomDefCascadesCallsAndConfirmsWhenUsed() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        // Create custom instruction "sd" via wizard
+        controller.selectRailTab(BlockEditorController.RailTab.CUSTOM);
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getCreateCustomButtonRect());
+        controller.render(rc, 1000, 600, 900, 500);
+        typeText(controller, "sd");
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getWizBtnConfirmRect());
+        assertEquals(1, controller.getDocument().getCustomDefs().size());
+        assertTrue(findPaletteEntryIndex(controller, "call sd") >= 0);
+
+        // Place 2 CALL_CUSTOM("sd") usages: one inside an On thread's IF block, one in a floating stack
+        EditorBlock callInIf = new EditorBlock("c_if", BlockOp.CALL_CUSTOM);
+        callInIf.setCustomBlockName("sd");
+        EditorBlock ifBlk = new EditorBlock("if_wrap", BlockOp.IF);
+        ifBlk.setCondition(EditorExpr.bool(true));
+        ifBlk.getDoBlocks().add(callInIf);
+        EditorThread thread = new EditorThread(100, 260, "t_call", "Main", TriggerType.ON_SCRIPT_LOAD);
+        thread.getBody().add(ifBlk);
+        controller.getDocument().getThreads().add(thread);
+
+        EditorBlock floatingCall = new EditorBlock("c_float", BlockOp.CALL_CUSTOM);
+        floatingCall.setCustomBlockName("sd");
+        FloatingStack fs = new FloatingStack(420, 260);
+        fs.getBlocks().add(floatingCall);
+        controller.getDocument().getFloatingStacks().add(fs);
+
+        // 1. Delete via Delete key -> opens confirmation modal with count=2, Cancel keeps everything
+        controller.render(rc, 1000, 600, 900, 500);
+        Rect hatRect = controller.getLastLayout().customDefs.get(0).hatHeaderBounds;
+        double origX = controller.getDocument().getCustomDefs().get(0).getX();
+        double origY = controller.getDocument().getCustomDefs().get(0).getY();
+        double hx = controller.getCanvasLeft() + hatRect.x + 8;
+        double hy = hatRect.y + 8;
+        controller.mouseClicked(hx, hy, 0);
+        controller.mouseReleased(hx, hy, 0);
+        controller.keyPressed(UiKeyCodes.KEY_DELETE, 0);
+
+        assertTrue(controller.isCustomDeleteConfirmOpen());
+        assertEquals(2, controller.getPendingDeleteCustomDefUsages());
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getCustomDeleteCancelRect());
+        assertFalse(controller.isCustomDeleteConfirmOpen());
+        assertEquals(1, controller.getDocument().getCustomDefs().size());
+        assertTrue(findPaletteEntryIndex(controller, "call sd") >= 0);
+        assertEquals(1, thread.getBody().get(0).getDoBlocks().size());
+        assertEquals(1, controller.getDocument().getFloatingStacks().size());
+
+        // 2. Drag hat into left trash zone -> opens confirmation modal, Cancel restores hat position
+        controller.render(rc, 1000, 600, 900, 500);
+        hatRect = controller.getLastLayout().customDefs.get(0).hatHeaderBounds;
+        hx = controller.getCanvasLeft() + hatRect.x + 8;
+        hy = hatRect.y + 8;
+        controller.mouseClicked(hx, hy, 0);
+        controller.mouseDragged(40, 200, 0, 40 - hx, 200 - hy);
+        controller.mouseReleased(40, 200, 0);
+        assertTrue(controller.isCustomDeleteConfirmOpen());
+        assertEquals(2, controller.getPendingDeleteCustomDefUsages());
+        assertEquals(origX, controller.getDocument().getCustomDefs().get(0).getX(), 1e-6);
+        assertEquals(origY, controller.getDocument().getCustomDefs().get(0).getY(), 1e-6);
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getCustomDeleteCancelRect());
+        assertFalse(controller.isCustomDeleteConfirmOpen());
+        assertEquals(1, controller.getDocument().getCustomDefs().size());
+
+        // 3. Delete again and click Confirm -> cascades both calls, removes palette entry, prunes empty floating stack
+        controller.render(rc, 1000, 600, 900, 500);
+        hatRect = controller.getLastLayout().customDefs.get(0).hatHeaderBounds;
+        hx = controller.getCanvasLeft() + hatRect.x + 8;
+        hy = hatRect.y + 8;
+        controller.mouseClicked(hx, hy, 0);
+        controller.mouseReleased(hx, hy, 0);
+        controller.keyPressed(UiKeyCodes.KEY_DELETE, 0);
+        assertTrue(controller.isCustomDeleteConfirmOpen());
+        controller.render(rc, 1000, 600, 900, 500);
+        clickRectCenter(controller, controller.getCustomDeleteConfirmRect());
+
+        assertFalse(controller.isCustomDeleteConfirmOpen());
+        assertEquals(0, controller.getDocument().getCustomDefs().size());
+        assertTrue(findPaletteEntryIndex(controller, "call sd") < 0);
+        assertEquals(0, thread.getBody().get(0).getDoBlocks().size());
+        assertEquals(0, controller.getDocument().getFloatingStacks().size());
+
+        // 4. Single Undo restores purple hat, palette entry, and both CALL_CUSTOM usages
+        controller.performUndo();
+        assertEquals(1, controller.getDocument().getCustomDefs().size());
+        assertTrue(findPaletteEntryIndex(controller, "call sd") >= 0);
+        int lastThreadIdx = controller.getDocument().getThreads().size() - 1;
+        assertEquals(1, controller.getDocument().getThreads().get(lastThreadIdx).getBody().get(0).getDoBlocks().size());
+        assertEquals(1, controller.getDocument().getFloatingStacks().size());
+        assertEquals("sd", controller.getDocument().getFloatingStacks().get(0).getBlocks().get(0).getCustomBlockName());
+    }
+
+    @Test
+    void baritoneMinePlusMinusButtonsAndBlockActionDropdownsWork() {
+        MockEditorHost host = new MockEditorHost();
+        host.baritoneAvailable = true;
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        // 1. Place BARITONE_MINE on canvas and verify (+)/(-) buttons add/remove block-ID autocomplete slots
+        EditorBlock bMine = new EditorBlock("bm1", BlockOp.BARITONE_MINE);
+        bMine.setActionMode("MINE");
+        EditorExpr firstOre = EditorExpr.string("minecraft:diamond_ore");
+        bMine.setItemIdExpr(firstOre);
+        bMine.getArgs().add(firstOre);
+        bMine.setCountExpr(EditorExpr.number(-1));
+        controller.getDocument().getThreads().get(0).getBody().add(bMine);
+
+        controller.render(rc, 1200, 600, 900, 500);
+        ParamSlot plusBtn = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == bMine && s.getKind() == ParamSlot.ParamKind.COMPACT_ACTION && "+".equals(s.getTextValue())) {
+                plusBtn = s;
+                break;
+            }
+        }
+        assertNotNull(plusBtn);
+        double px = controller.getViewport().worldToScreenX(plusBtn.getBounds().centerX(), controller.getCanvasLeft());
+        double py = controller.getViewport().worldToScreenY(plusBtn.getBounds().centerY(), 0);
+        controller.mouseClicked(px, py, 0);
+        controller.mouseReleased(px, py, 0);
+        assertEquals(2, bMine.getArgs().size());
+
+        controller.render(rc, 1200, 600, 900, 500);
+        int blockSuggestSlots = 0;
+        ParamSlot minusBtn = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == bMine) {
+                if (s.getGameIdCategory() == com.macroblocks.uicore.editor.GameIdCategory.BLOCK) {
+                    blockSuggestSlots++;
+                }
+                if (s.getKind() == ParamSlot.ParamKind.COMPACT_ACTION && "-".equals(s.getTextValue())) {
+                    minusBtn = s;
+                }
+            }
+        }
+        assertEquals(2, blockSuggestSlots);
+        assertNotNull(minusBtn);
+
+        double mx = controller.getViewport().worldToScreenX(minusBtn.getBounds().centerX(), controller.getCanvasLeft());
+        double my = controller.getViewport().worldToScreenY(minusBtn.getBounds().centerY(), 0);
+        controller.mouseClicked(mx, my, 0);
+        controller.mouseReleased(mx, my, 0);
+        assertEquals(1, bMine.getArgs().size());
+
+        // 2. Verify INTERACT_BLOCK ("block") exposes both action (5 options) and face (7 options) dropdowns at 15px height
+        EditorBlock blk = new EditorBlock("blk1", BlockOp.INTERACT_BLOCK);
+        blk.setActionTarget("BREAK");
+        blk.setActionMode("AUTO");
+        EditorExpr pos = new EditorExpr(ExprOp.CONST_VEC3);
+        pos.setXExpr(EditorExpr.number(0));
+        pos.setYExpr(EditorExpr.number(0));
+        pos.setZExpr(EditorExpr.number(0));
+        blk.setTargetPosExpr(pos);
+        controller.getDocument().getThreads().get(0).getBody().add(blk);
+        controller.render(rc, 1200, 600, 900, 500);
+        int ddCount = 0;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == blk && s.getKind() == ParamSlot.ParamKind.DROPDOWN) {
+                assertEquals(15, s.getBounds().h);
+                ddCount++;
+            }
+        }
+        assertEquals(2, ddCount);
+    }
+
+    @Test
+    void collapsingDrawerKeepsCanvasBlocksStationaryAndLoadedCleanScriptExitsOnEsc() {
+        MockEditorHost host = new MockEditorHost();
+        host.savedJson.put("existing.json", IrSerializer.serialize(
+                com.macroblocks.uicore.model.EditorDocument.createBlank("existing", "1.21.10").toScriptIr()));
+        host.activeFile = "existing.json";
+
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+        controller.render(rc, 1000, 600, 500, 300);
+
+        // 1. Existing active script opened cleanly exits immediately on ESC without confirm dialog
+        assertFalse(controller.hasUnsavedChanges());
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertTrue(host.closed);
+        assertFalse(controller.isExitConfirmDialogOpen());
+
+        // 2. Collapsing/reopening side drawer keeps block screen X unchanged
+        double worldX = controller.getLastLayout().threads.get(0).hatHeaderBounds.x;
+        double screenXOpen = controller.getViewport().worldToScreenX(worldX, controller.getCanvasLeft());
+        Rect flowRail = controller.getRailTabRect(BlockEditorController.RailTab.FLOW);
+        controller.mouseClicked(flowRail.centerX(), flowRail.centerY(), 0);
+        controller.mouseReleased(flowRail.centerX(), flowRail.centerY(), 0);
+        assertFalse(controller.isDrawerOpen());
+        double screenXCollapsed = controller.getViewport().worldToScreenX(worldX, controller.getCanvasLeft());
+        assertEquals(screenXOpen, screenXCollapsed, 1e-6);
+
+        controller.mouseClicked(flowRail.centerX(), flowRail.centerY(), 0);
+        controller.mouseReleased(flowRail.centerX(), flowRail.centerY(), 0);
+        assertTrue(controller.isDrawerOpen());
+        double screenXReopened = controller.getViewport().worldToScreenX(worldX, controller.getCanvasLeft());
+        assertEquals(screenXOpen, screenXReopened, 1e-6);
+
+        controller.setDrawerOpen(false);
+        assertFalse(controller.isDrawerOpen());
+        double screenXSetClosed = controller.getViewport().worldToScreenX(worldX, controller.getCanvasLeft());
+        assertEquals(screenXOpen, screenXSetClosed, 1e-6);
+    }
+
+    @Test
+    void draggingOutArgFromBaritoneMineOrCustomCallDoesNotCrash() {
+        MockEditorHost host = new MockEditorHost();
+        host.baritoneAvailable = true;
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+
+        // Prepare BARITONE_MINE with a GET_VAR in slot 0
+        EditorBlock bMine = new EditorBlock("bm_npe", BlockOp.BARITONE_MINE);
+        bMine.setActionMode("MINE");
+        EditorExpr mineVar = EditorExpr.getVar("target_ore");
+        bMine.setItemIdExpr(mineVar);
+        bMine.getArgs().add(mineVar);
+        bMine.setCountExpr(EditorExpr.number(-1));
+        controller.getDocument().getThreads().get(0).getBody().add(bMine);
+
+        // Register custom instruction definition "my_fn (arg)" and place CALL_CUSTOM with a GET_VAR in arg 0
+        controller.getDocument().getCustomDefs().add(new com.macroblocks.uicore.model.EditorCustomDef(
+                380, 120, "my_fn",
+                java.util.Arrays.asList(
+                        com.macroblocks.core.ir.CustomBlockPart.text("my_fn"),
+                        com.macroblocks.core.ir.CustomBlockPart.param("arg")
+                )
+        ));
+        EditorBlock callBlk = new EditorBlock("cc_npe", BlockOp.CALL_CUSTOM);
+        callBlk.setCustomBlockName("my_fn");
+        callBlk.getArgs().add(EditorExpr.getVar("arg_val"));
+        controller.getDocument().getThreads().get(0).getBody().add(callBlk);
+
+        // 1. Drag GET_VAR out of BARITONE_MINE slot 0 onto empty canvas -> leaves args[0] == null without crashing
+        controller.render(rc, 1200, 600, 900, 500);
+        ParamSlot mineSlot = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == bMine && s.getExprValue() == mineVar) {
+                mineSlot = s;
+                break;
+            }
+        }
+        assertNotNull(mineSlot);
+        double sx = controller.getViewport().worldToScreenX(mineSlot.getBounds().centerX(), controller.getCanvasLeft());
+        double sy = controller.getViewport().worldToScreenY(mineSlot.getBounds().centerY(), 0);
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseDragged(sx + 240, sy + 160, 0, 240, 160);
+        assertDoesNotThrow(() -> controller.mouseReleased(sx + 240, sy + 160, 0));
+        assertNull(bMine.getArgs().get(0));
+        assertDoesNotThrow(() -> controller.getDocument().toScriptIr());
+        assertDoesNotThrow(() -> bMine.deepCopy(true));
+        assertEquals("", controller.getDocument().toScriptIr().getThreads().get(0).getBody().get(0).getArgs().get(0).getStringValue());
+
+        // 2. Drag GET_VAR out of CALL_CUSTOM arg 0 onto empty canvas -> leaves args[0] == null without crashing
+        controller.render(rc, 1200, 600, 900, 500);
+        ParamSlot callSlot = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == callBlk && s.getExprValue() != null && s.getExprValue().getOp() == ExprOp.GET_VAR) {
+                callSlot = s;
+                break;
+            }
+        }
+        assertNotNull(callSlot);
+        double cx = controller.getViewport().worldToScreenX(callSlot.getBounds().centerX(), controller.getCanvasLeft());
+        double cy = controller.getViewport().worldToScreenY(callSlot.getBounds().centerY(), 0);
+        controller.mouseClicked(cx, cy, 0);
+        controller.mouseDragged(cx + 240, cy + 200, 0, 240, 200);
+        assertDoesNotThrow(() -> controller.mouseReleased(cx + 240, cy + 200, 0));
+        assertNull(callBlk.getArgs().get(0));
+        assertDoesNotThrow(() -> controller.getDocument().toScriptIr());
+        assertDoesNotThrow(() -> callBlk.deepCopy(true));
+        assertEquals(0.0, controller.getDocument().toScriptIr().getThreads().get(0).getBody().get(1).getArgs().get(0).getNumberValue(), 1e-9);
+
+        // 3. Undo both drags cleanly without NPE
+        assertDoesNotThrow(controller::performUndo);
+        assertDoesNotThrow(controller::performUndo);
+        assertNotNull(controller.getDocument().getThreads().get(0).getBody().get(0).getArgs().get(0));
+        assertNotNull(controller.getDocument().getThreads().get(0).getBody().get(1).getArgs().get(0));
     }
 }
