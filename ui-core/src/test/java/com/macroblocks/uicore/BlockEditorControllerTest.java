@@ -45,6 +45,9 @@ public class BlockEditorControllerTest {
         String activeFile;
         boolean closed;
         boolean baritoneAvailable;
+        int saveCalls;
+        boolean lastSaveActivate;
+        java.util.function.BiFunction<String, Integer, com.macroblocks.uicore.editor.CommandAssistResult> commandInspector;
 
         @Override
         public List<String> listScripts() {
@@ -62,10 +65,19 @@ public class BlockEditorControllerTest {
 
         @Override
         public void saveScript(String fileName, ScriptIr script, boolean activate) {
+            saveCalls++;
+            lastSaveActivate = activate;
             savedJson.put(fileName, IrSerializer.serialize(script));
             if (activate) {
                 activeFile = fileName;
             }
+        }
+
+        @Override
+        public com.macroblocks.uicore.editor.CommandAssistResult inspectCommand(String rawCommand, int cursorPos) {
+            return commandInspector == null
+                    ? com.macroblocks.uicore.editor.CommandAssistResult.EMPTY
+                    : commandInspector.apply(rawCommand, cursorPos);
         }
 
         @Override
@@ -150,7 +162,7 @@ public class BlockEditorControllerTest {
                 + "        {\n"
                 + "          \"id\": \"b1\",\n"
                 + "          \"op\": \"IF\",\n"
-                + "          \"condition\": { \"op\": \"LT\", \"left\": { \"op\": \"GET_PLAYER_HUNGER\" }, \"right\": 14 },\n"
+                + "          \"condition\": { \"op\": \"LT\", \"left\": { \"op\": \"INFO_PLAYER\", \"prop\": \"HUNGER\" }, \"right\": 14 },\n"
                 + "          \"do\": [ { \"id\": \"b2\", \"op\": \"KEY_HOLD\", \"key\": \"FORWARD\", \"ticks\": 1 } ],\n"
                 + "          \"else\": []\n"
                 + "        }\n"
@@ -169,7 +181,8 @@ public class BlockEditorControllerTest {
         assertTrue(rc.fillRectCount > 10);
         assertTrue(rc.drawnTexts.contains("if"));
         assertTrue(rc.drawnTexts.contains("hold key"));
-        assertTrue(rc.drawnTexts.contains("hunger"));
+        assertTrue(rc.drawnTexts.contains("player"));
+        assertTrue(rc.drawnTexts.contains("饥饿值"));
         assertTrue(rc.drawnTexts.contains("<"));
         assertTrue(rc.drawnTexts.contains("14"));
     }
@@ -623,10 +636,10 @@ public class BlockEditorControllerTest {
         controller.mouseReleased(flowRail.centerX(), flowRail.centerY(), 0);
         controller.render(rc, 1000, 600, 0, 0);
 
-        // Verify FLOW palette no longer exposes standalone YIELD block
+        // Verify FLOW palette exposes no legacy standalone yield entry
         for (ToolboxPalette.PaletteEntry pe : controller.getPalette().getEntriesForSelectedCategory()) {
             if (pe.getKind() == ToolboxPalette.EntryKind.BLOCK) {
-                assertNotEquals(BlockOp.YIELD, pe.getBlockPrototype().getOp());
+                assertNotEquals("yield", pe.getLabel());
             }
         }
 
@@ -752,10 +765,10 @@ public class BlockEditorControllerTest {
         controller.render(rc, 1000, 600, 0, 0);
 
         EditorThread main = controller.getDocument().getThreads().get(0);
-        EditorBlock b1 = new EditorBlock("s1", BlockOp.YIELD);
+        EditorBlock b1 = new EditorBlock("s1", BlockOp.STOP_THREAD);
         EditorBlock b2 = new EditorBlock("s2", BlockOp.WAIT_TICKS);
         b2.setTicksExpr(EditorExpr.number(10));
-        EditorBlock b3 = new EditorBlock("s3", BlockOp.KEY_PRESS);
+        EditorBlock b3 = new EditorBlock("s3", BlockOp.KEY_ACTION);
         main.getBody().add(b1);
         main.getBody().add(b2);
         main.getBody().add(b3);
@@ -804,7 +817,9 @@ public class BlockEditorControllerTest {
         EditorThread main = controller.getDocument().getThreads().get(0);
         EditorBlock waitUntil = new EditorBlock("wu1", BlockOp.WAIT_UNTIL);
         EditorExpr condLt = new EditorExpr(ExprOp.LT);
-        condLt.setLeft(new EditorExpr(ExprOp.GET_PLAYER_HUNGER));
+        EditorExpr hunger = new EditorExpr(ExprOp.INFO_PLAYER);
+        hunger.setInfoProp("HUNGER");
+        condLt.setLeft(hunger);
         condLt.setRight(EditorExpr.number(14));
         waitUntil.setCondition(condLt);
         main.getBody().add(waitUntil);
@@ -899,8 +914,8 @@ public class BlockEditorControllerTest {
         MockRenderContext rc = new MockRenderContext();
 
         EditorThread main = controller.getDocument().getThreads().get(0);
-        EditorBlock b1 = new EditorBlock("d1", BlockOp.YIELD);
-        EditorBlock b2 = new EditorBlock("d2", BlockOp.KEY_PRESS);
+        EditorBlock b1 = new EditorBlock("d1", BlockOp.CONTINUE);
+        EditorBlock b2 = new EditorBlock("d2", BlockOp.KEY_ACTION);
         main.getBody().add(b1);
         main.getBody().add(b2);
         // Move thread right slightly so duplicate buttons render on the left of blocks without edge-clamping
@@ -922,7 +937,7 @@ public class BlockEditorControllerTest {
         controller.mouseClicked(singleBtn.centerX(), singleBtn.centerY(), 0);
         controller.mouseReleased(singleBtn.centerX(), singleBtn.centerY(), 0);
         assertEquals(3, main.getBody().size());
-        assertEquals(BlockOp.YIELD, main.getBody().get(1).getOp());
+        assertEquals(BlockOp.CONTINUE, main.getBody().get(1).getOp());
         assertNotSame(b1, main.getBody().get(1));
 
         // 2. Click Stack Duplicate from index 1 (remaining 2 blocks: YIELD, KEY_PRESS) -> 3 + 2 = 5 blocks!
@@ -1314,8 +1329,9 @@ public class BlockEditorControllerTest {
         MockRenderContext rc = new MockRenderContext();
 
         EditorThread main = controller.getDocument().getThreads().get(0);
-        EditorBlock b1 = new EditorBlock("b1", BlockOp.YIELD);
-        EditorBlock b2 = new EditorBlock("b2", BlockOp.KEY_PRESS);
+        EditorBlock b1 = new EditorBlock("b1", BlockOp.WAIT_TICKS);
+        b1.setTicksExpr(EditorExpr.number(5));
+        EditorBlock b2 = new EditorBlock("b2", BlockOp.KEY_ACTION);
         main.getBody().add(b1);
         main.getBody().add(b2);
         controller.render(rc, 1000, 600, 0, 0);
@@ -1575,14 +1591,14 @@ public class BlockEditorControllerTest {
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"reentryPolicy\": \"IGNORE\", \"priority\": 5 },\n"
                 + "      \"body\": [\n"
                 + "        {\n"
-                + "          \"id\": \"b_yield\",\n"
-                + "          \"op\": \"YIELD\"\n"
+                + "          \"id\": \"b_first\",\n"
+                + "          \"op\": \"CONTINUE\"\n"
                 + "        },\n"
                 + "        {\n"
                 + "          \"id\": \"b_if\",\n"
                 + "          \"op\": \"IF\",\n"
                 + "          \"condition\": true,\n"
-                + "          \"do\": [ { \"id\": \"d1\", \"op\": \"YIELD\" } ],\n"
+                + "          \"do\": [ { \"id\": \"d1\", \"op\": \"CONTINUE\" } ],\n"
                 + "          \"else\": [ { \"id\": \"e1\", \"op\": \"WAIT_TICKS\", \"ticks\": 1 } ]\n"
                 + "        }\n"
                 + "      ]\n"
@@ -1597,7 +1613,7 @@ public class BlockEditorControllerTest {
 
         List<EditorBlock> body = controller.getDocument().getThreads().get(0).getBody();
         assertEquals(3, body.size());
-        assertEquals(BlockOp.YIELD, body.get(0).getOp());
+        assertEquals(BlockOp.CONTINUE, body.get(0).getOp());
         assertEquals(BlockOp.IF, body.get(1).getOp());
         assertEquals(BlockOp.ELSE, body.get(2).getOp());
         assertEquals(BlockOp.WAIT_TICKS, body.get(2).getDoBlocks().get(0).getOp());
@@ -1755,7 +1771,8 @@ public class BlockEditorControllerTest {
                 "t_unsel",
                 "UnselThread",
                 TriggerType.ON_SCRIPT_LOAD);
-        EditorBlock chatUnsel = new EditorBlock("b_unsel", BlockOp.SEND_CHAT);
+        EditorBlock chatUnsel = new EditorBlock("b_unsel", BlockOp.CHAT_ACTION);
+        chatUnsel.setActionMode("SEND_CHAT");
         chatUnsel.setValueExpr(EditorExpr.string("CHAT_UNSEL"));
         tUnsel.getBody().add(chatUnsel);
 
@@ -1768,12 +1785,14 @@ public class BlockEditorControllerTest {
         tSel.setHotkey("key.keyboard.h");
         tSel.setReentryPolicy(com.macroblocks.core.ir.ReentryPolicy.TOGGLE);
         tSel.setPriority(6);
-        EditorBlock chatSel = new EditorBlock("b_sel", BlockOp.SEND_CHAT);
+        EditorBlock chatSel = new EditorBlock("b_sel", BlockOp.CHAT_ACTION);
+        chatSel.setActionMode("SEND_CHAT");
         chatSel.setValueExpr(EditorExpr.string("CHAT_SEL"));
         tSel.getBody().add(chatSel);
 
         FloatingStack fsOther = new FloatingStack(360, 40);
-        EditorBlock chatFloat = new EditorBlock("b_float", BlockOp.SEND_CHAT);
+        EditorBlock chatFloat = new EditorBlock("b_float", BlockOp.CHAT_ACTION);
+        chatFloat.setActionMode("SEND_CHAT");
         chatFloat.setValueExpr(EditorExpr.string("FLOAT_OTHER"));
         fsOther.getBlocks().add(chatFloat);
 
@@ -1919,7 +1938,7 @@ public class BlockEditorControllerTest {
         assertEquals(addLayout.bounds.y + 6, addLayout.labels.get(0).y);
 
         // Adaptive widths with symmetric 8px horizontal padding (no oversized 104/148 uniform boxes)
-        BlockLayoutEngine.BlockLayout yieldLayout = engine.layoutPrototypeBlock(new EditorBlock("p_yield", BlockOp.YIELD), 0, 0, rc).get(0);
+        BlockLayoutEngine.BlockLayout yieldLayout = engine.layoutPrototypeBlock(new EditorBlock("p_break", BlockOp.BREAK), 0, 0, rc).get(0);
         BlockLayoutEngine.BlockLayout stopLayout = engine.layoutPrototypeBlock(new EditorBlock("p_stop", BlockOp.STOP_THREAD), 0, 0, rc).get(0);
         EditorBlock waitBlock = new EditorBlock("p_wait", BlockOp.WAIT_TICKS);
         waitBlock.setTicksExpr(EditorExpr.number(20.0));
@@ -2000,7 +2019,7 @@ public class BlockEditorControllerTest {
         FloatingStack fs = new FloatingStack(100, 200);
         EditorBlock b1 = new EditorBlock("fs1", BlockOp.WAIT_TICKS);
         b1.setTicksExpr(EditorExpr.number(10.0));
-        EditorBlock b2 = new EditorBlock("fs2", BlockOp.YIELD);
+        EditorBlock b2 = new EditorBlock("fs2", BlockOp.CONTINUE);
         fs.getBlocks().add(b1);
         fs.getBlocks().add(b2);
         controller.getDocument().getFloatingStacks().add(fs);
@@ -2021,7 +2040,7 @@ public class BlockEditorControllerTest {
 
         assertEquals(2, emptyHat.getBody().size());
         assertEquals(BlockOp.WAIT_TICKS, emptyHat.getBody().get(0).getOp());
-        assertEquals(BlockOp.YIELD, emptyHat.getBody().get(1).getOp());
+        assertEquals(BlockOp.CONTINUE, emptyHat.getBody().get(1).getOp());
         assertTrue(controller.getDocument().getFloatingStacks().isEmpty());
     }
 
@@ -2097,7 +2116,8 @@ public class BlockEditorControllerTest {
         EditorThread main = controller.getDocument().getThreads().get(0);
         main.setX(200);
         main.setY(80);
-        EditorBlock first = new EditorBlock("b1", BlockOp.YIELD);
+        EditorBlock first = new EditorBlock("b1", BlockOp.WAIT_TICKS);
+        first.setTicksExpr(EditorExpr.number(5));
         main.getBody().add(first);
 
         FloatingStack floating = new FloatingStack(200, 260);
@@ -2338,8 +2358,9 @@ public class BlockEditorControllerTest {
 
         // Click OPERATORS rail tab (index 2: ry = 4 + 26 * 2 = 56)
         controller.render(spyRc, 1000, 600, 900, 500);
-        controller.mouseClicked(14, 68, 0);
-        controller.mouseReleased(14, 68, 0);
+        Rect opRect = controller.getRailTabRect(BlockEditorController.RailTab.OPERATORS);
+        controller.mouseClicked(opRect.centerX(), opRect.centerY(), 0);
+        controller.mouseReleased(opRect.centerX(), opRect.centerY(), 0);
 
         // Scan down the drawer to hover over "除法运算"
         int probeX = BlockEditorController.RAIL_WIDTH + 24;
@@ -3184,7 +3205,7 @@ public class BlockEditorControllerTest {
 
         // Place a FloatingStack at (100, 120) and a FloatingExpr at (120, 180) and another FloatingExpr far away at (420, 320)
         FloatingStack fs = new FloatingStack(100, 120);
-        EditorBlock b1 = new EditorBlock("ms_b1", BlockOp.YIELD);
+        EditorBlock b1 = new EditorBlock("ms_b1", BlockOp.CONTINUE);
         fs.getBlocks().add(b1);
         controller.getDocument().getFloatingStacks().add(fs);
 
@@ -3775,5 +3796,183 @@ public class BlockEditorControllerTest {
         assertDoesNotThrow(controller::performUndo);
         assertNotNull(controller.getDocument().getThreads().get(0).getBody().get(0).getArgs().get(0));
         assertNotNull(controller.getDocument().getThreads().get(0).getBody().get(1).getArgs().get(0));
+    }
+
+    @Test
+    void renamingVariablePreservesCustomBlockSignatureAndCanvasPosition() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        controller.getDocument().getVariables().add(
+                new com.macroblocks.core.ir.VariableDef("speed", com.macroblocks.core.value.ValueType.NUMBER, com.macroblocks.core.value.MacroValue.ofNumber(1.0)));
+
+        com.macroblocks.core.ir.BlockNode bodyNode = com.macroblocks.core.ir.BlockNode.builder("cb_set", BlockOp.SET_VAR)
+                .varName("speed")
+                .valueExpr(com.macroblocks.core.ir.ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(2.0).build())
+                .build();
+        List<com.macroblocks.core.ir.CustomBlockPart> sig = java.util.Arrays.asList(
+                com.macroblocks.core.ir.CustomBlockPart.text("dash"),
+                com.macroblocks.core.ir.CustomBlockPart.param("n")
+        );
+        com.macroblocks.core.ir.CustomBlockDef def = new com.macroblocks.core.ir.CustomBlockDef(
+                "dash",
+                java.util.Collections.singletonList(new com.macroblocks.core.ir.CustomBlockParam("n", com.macroblocks.core.value.ValueType.NUMBER)),
+                sig,
+                java.util.Collections.singletonList(bodyNode),
+                320.0,
+                180.0,
+                true
+        );
+        controller.getDocument().getCustomBlocks().add(def);
+
+        controller.renameVariableGlobally("speed", "boost");
+        com.macroblocks.core.ir.CustomBlockDef updated = controller.getDocument().getCustomBlocks().get(0);
+        assertEquals("boost", updated.getBody().get(0).getVarName());
+        assertEquals(2, updated.getSignatureParts().size());
+        assertEquals("dash", updated.getSignatureParts().get(0).getText());
+        assertEquals("n", updated.getSignatureParts().get(1).getText());
+        assertTrue(updated.hasCanvasPos());
+        assertEquals(320.0, updated.getCanvasX(), 1e-6);
+        assertEquals(180.0, updated.getCanvasY(), 1e-6);
+    }
+
+    @Test
+    void ctrlSSavesAndActivatesConsistentlyWithMenuAndEscSave() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+        controller.render(rc, 1000, 600, 0, 0);
+
+        controller.keyPressed(UiKeyCodes.KEY_S, UiKeyCodes.MOD_CONTROL);
+        assertEquals(1, host.saveCalls);
+        assertTrue(host.lastSaveActivate);
+    }
+
+    @Test
+    void chatRunCommandSupportsTokenCompletionWithoutClosingAndShowsSyntaxError() {
+        final java.util.concurrent.atomic.AtomicInteger inspectCalls = new java.util.concurrent.atomic.AtomicInteger();
+        MockEditorHost host = new MockEditorHost();
+        host.commandInspector = (rawCommand, cursorPos) -> {
+            inspectCalls.incrementAndGet();
+            if ("/gi".equals(rawCommand)) {
+                return new com.macroblocks.uicore.editor.CommandAssistResult(
+                        java.util.Collections.singletonList(
+                                new com.macroblocks.uicore.editor.CommandAssistResult.Suggestion("give", "", 1, 3)
+                        ),
+                        "/give <targets> <item>",
+                        "命令不完整，请继续输入参数",
+                        3
+                );
+            }
+            if ("/give".equals(rawCommand)) {
+                return new com.macroblocks.uicore.editor.CommandAssistResult(
+                        java.util.Collections.singletonList(
+                                new com.macroblocks.uicore.editor.CommandAssistResult.Suggestion("@s", "", 6, 6)
+                        ),
+                        "/give <targets> <item>",
+                        "命令不完整，请继续输入参数",
+                        5
+                );
+            }
+            return com.macroblocks.uicore.editor.CommandAssistResult.EMPTY;
+        };
+        BlockEditorController controller = new BlockEditorController(host);
+        EditorBlock chat = new EditorBlock("chat_cmd", BlockOp.CHAT_ACTION);
+        chat.setActionMode("RUN_COMMAND");
+        chat.setValueExpr(EditorExpr.string("/gi"));
+        controller.getDocument().getThreads().get(0).getBody().add(chat);
+
+        MockRenderContext rc = new MockRenderContext();
+        controller.render(rc, 1000, 600, 0, 0);
+
+        ParamSlot cmdSlot = null;
+        for (ParamSlot s : controller.getLastLayout().allParamSlots) {
+            if (s.getOwnerBlock() == chat && s.getGameIdCategory() == com.macroblocks.uicore.editor.GameIdCategory.COMMAND) {
+                cmdSlot = s;
+                break;
+            }
+        }
+        assertNotNull(cmdSlot);
+        double sx = controller.getViewport().worldToScreenX(cmdSlot.getBounds().centerX(), controller.getCanvasLeft());
+        double sy = controller.getViewport().worldToScreenY(cmdSlot.getBounds().centerY(), 0);
+        controller.mouseClicked(sx, sy, 0);
+        controller.mouseReleased(sx, sy, 0);
+
+        assertTrue(controller.isSuggestPopupOpen());
+        assertTrue(controller.getActiveCommandAssist().hasError());
+        assertTrue(inspectCalls.get() >= 1);
+
+        // Tab applies token-range completion ("/gi" -> "/give") WITHOUT closing inline editor
+        controller.keyPressed(UiKeyCodes.KEY_TAB, 0);
+        assertEquals("/give", controller.getInlineEditor().getText());
+        assertEquals("@s", controller.getActiveSuggestions().get(0).id);
+
+        // Render ensures command assist bar & red outline execute without errors
+        assertDoesNotThrow(() -> controller.render(rc, 1000, 600, 0, 0));
+
+        // Enter without navigating suggestions commits the command and closes inline editor
+        controller.keyPressed(UiKeyCodes.KEY_ENTER, 0);
+        assertEquals("/give", chat.getValueExpr().getStringValue());
+        assertFalse(controller.isSuggestPopupOpen());
+    }
+
+    @Test
+    void searchTabCtrlFFindsBaseAndPreselectedSubOptionsAndEscClearsThenExits() {
+        MockEditorHost host = new MockEditorHost();
+        BlockEditorController controller = new BlockEditorController(host);
+        MockRenderContext rc = new MockRenderContext();
+        controller.render(rc, 1000, 600, 0, 0);
+
+        // Highlight 1: Ctrl+F opens SEARCH drawer & focuses input
+        controller.keyPressed(UiKeyCodes.KEY_F, UiKeyCodes.MOD_CONTROL);
+        assertEquals(BlockEditorController.RailTab.SEARCH, controller.getActiveRailTab());
+        assertTrue(controller.isSearchInputFocused());
+
+        // Search English base entry "for"
+        for (char c : "for".toCharArray()) {
+            controller.charTyped(c);
+        }
+        assertTrue(controller.getSearchResultCount() >= 1);
+        controller.render(rc, 1000, 600, 0, 0);
+
+        // Esc clears non-empty query first
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertEquals("", controller.getSearchQuery());
+        assertEquals(BlockEditorController.RailTab.SEARCH, controller.getActiveRailTab());
+
+        // Highlight 2: Chinese sub-option search "饥饿" returns pre-selected INFO_PLAYER("HUNGER")
+        for (char c : "饥饿".toCharArray()) {
+            controller.charTyped(c);
+        }
+        List<ToolboxPalette.PaletteEntry> hungerResults = controller.getPalette().searchEntries("饥饿");
+        boolean foundHunger = false;
+        for (ToolboxPalette.PaletteEntry pe : hungerResults) {
+            if (pe.getKind() == ToolboxPalette.EntryKind.EXPR
+                    && pe.getExprPrototype().getOp() == ExprOp.INFO_PLAYER
+                    && "HUNGER".equals(pe.getExprPrototype().getInfoProp())) {
+                foundHunger = true;
+                break;
+            }
+        }
+        assertTrue(foundHunger);
+
+        // Highlight 2: Chinese sub-option search "破坏" returns pre-selected INTERACT_BLOCK(actionTarget="BREAK")
+        List<ToolboxPalette.PaletteEntry> breakResults = controller.getPalette().searchEntries("破坏");
+        boolean foundBreak = false;
+        for (ToolboxPalette.PaletteEntry pe : breakResults) {
+            if (pe.getKind() == ToolboxPalette.EntryKind.BLOCK
+                    && pe.getBlockPrototype().getOp() == BlockOp.INTERACT_BLOCK
+                    && "BREAK".equals(pe.getBlockPrototype().getActionTarget())) {
+                foundBreak = true;
+                break;
+            }
+        }
+        assertTrue(foundBreak);
+
+        // Esc clears query, second Esc returns cleanly to previous FLOW tab (no exit dialog)
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertEquals("", controller.getSearchQuery());
+        controller.keyPressed(UiKeyCodes.KEY_ESCAPE, 0);
+        assertEquals(BlockEditorController.RailTab.FLOW, controller.getActiveRailTab());
+        assertFalse(controller.isExitConfirmDialogOpen());
     }
 }

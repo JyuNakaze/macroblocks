@@ -1748,13 +1748,6 @@ public final class BlockLayoutEngine {
             case CONST_BOOL:
             case CONST_STRING:
             case GET_VAR:
-            case GET_PLAYER_POS:
-            case GET_PLAYER_YAW:
-            case GET_PLAYER_PITCH:
-            case GET_PLAYER_HEALTH:
-            case GET_PLAYER_HUNGER:
-            case IS_GUI_OPEN:
-            case IS_WINDOW_FOCUSED:
             case INFO_BARITONE_RUNNING:
                 return false;
             default:
@@ -2225,46 +2218,11 @@ public final class BlockLayoutEngine {
                 cursorX -= 4;
                 break;
             }
-            case FIND_HOTBAR_SLOT:
-            case FIND_INVENTORY_SLOT: {
-                String lbl = expr.getOp() == ExprOp.FIND_HOTBAR_SLOT ? "hotbar" : "inv";
-                labels.add(new TextSegment(cursorX, textY, lbl, textColor));
-                cursorX += rc.measureTextWidth(lbl) + 4;
-                cursorX = addNestedExprSlot(expr.getItemIdExpr(), ParamSlot.SlotShape.CAPSULE, false, GameIdCategory.ITEM, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
-                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getItemIdExpr(); } },
-                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setItemIdExpr(c); } });
-                cursorX -= 4;
-                break;
-            }
-            case GET_TARGETED_BLOCK: {
-                String lbl = "target";
-                labels.add(new TextSegment(cursorX, textY, lbl, textColor));
-                cursorX += rc.measureTextWidth(lbl) + 4;
-                cursorX = addNestedExprSlot(expr.getMaxDistanceExpr(), ParamSlot.SlotShape.CAPSULE, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
-                        new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getMaxDistanceExpr(); } },
-                        new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setMaxDistanceExpr(c); } });
-                cursorX -= 4;
-                break;
-            }
-            case NEG:
-            case ABS:
-            case FLOOR:
-            case CEIL:
-            case ROUND:
-            case SQRT:
-            case STR_LENGTH:
-            case VEC3_X:
-            case VEC3_Y:
-            case VEC3_Z:
-            case VEC3_LENGTH:
             case NOT: {
                 String fn = unaryLabel(expr.getOp());
                 labels.add(new TextSegment(cursorX, textY, fn, textColor));
                 cursorX += rc.measureTextWidth(fn) + 4;
-                ParamSlot.SlotShape childShape = expr.getOp() == ExprOp.NOT
-                        ? ParamSlot.SlotShape.DIAMOND
-                        : ParamSlot.SlotShape.CAPSULE;
-                cursorX = addNestedExprSlot(expr.getLeft(), childShape, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
+                cursorX = addNestedExprSlot(expr.getLeft(), ParamSlot.SlotShape.DIAMOND, false, cursorX, y, h, rc, ownerThread, ownerBlock, expr, children, ownSlots, allSlots, exprSnaps,
                         new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return expr.getLeft(); } },
                         new ParamSlot.ExprSetter() { @Override public void set(EditorExpr c) { expr.setLeft(c); } });
                 cursorX -= 4;
@@ -2332,10 +2290,6 @@ public final class BlockLayoutEngine {
             case DIV:
             case MOD:
             case POW:
-            case VEC3_ADD:
-            case VEC3_SUB:
-            case VEC3_SCALE:
-            case VEC3_DISTANCE:
             case EQ:
             case NEQ:
             case LT:
@@ -2685,8 +2639,6 @@ public final class BlockLayoutEngine {
                     return GameIdCategory.ITEM;
                 }
                 return GameIdCategory.NONE;
-            case GET_TARGETED_BLOCK:
-                return GameIdCategory.BLOCK;
             case INFO_TARGET:
                 if ("BLOCK_ID".equals(prop)) {
                     return GameIdCategory.BLOCK;
@@ -2823,17 +2775,6 @@ public final class BlockLayoutEngine {
 
     private static String unaryLabel(ExprOp op) {
         switch (op) {
-            case NEG: return "-";
-            case ABS: return "abs";
-            case FLOOR: return "floor";
-            case CEIL: return "ceil";
-            case ROUND: return "round";
-            case SQRT: return "sqrt";
-            case STR_LENGTH: return "strlen";
-            case VEC3_X: return "vec.x";
-            case VEC3_Y: return "vec.y";
-            case VEC3_Z: return "vec.z";
-            case VEC3_LENGTH: return "vec.len";
             case NOT: return "not";
             default: return op.name().toLowerCase();
         }
@@ -2850,10 +2791,6 @@ public final class BlockLayoutEngine {
             case MIN: return "min";
             case MAX: return "max";
             case CONCAT: return "join";
-            case VEC3_ADD: return "v+";
-            case VEC3_SUB: return "v-";
-            case VEC3_SCALE: return "v*";
-            case VEC3_DISTANCE: return "dist";
             case EQ: return "=";
             case NEQ: return "!=";
             case LT: return "<";
@@ -2869,13 +2806,6 @@ public final class BlockLayoutEngine {
 
     private static String leafInfoLabel(ExprOp op) {
         switch (op) {
-            case GET_PLAYER_HUNGER: return "hunger";
-            case GET_PLAYER_HEALTH: return "health";
-            case GET_PLAYER_POS: return "player pos";
-            case GET_PLAYER_YAW: return "yaw";
-            case GET_PLAYER_PITCH: return "pitch";
-            case IS_GUI_OPEN: return "gui open";
-            case IS_WINDOW_FOCUSED: return "focused";
             case INFO_BARITONE_RUNNING: return "baritone 运行中";
             default: return op.name().toLowerCase();
         }
@@ -3392,7 +3322,9 @@ public final class BlockLayoutEngine {
                             @Override public void set(String value) { block.setActionMode(value); }
                         }
                 );
-                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                row.addExprChip(
+                        ParamSlot.SlotShape.CAPSULE,
+                        "RUN_COMMAND".equals(block.getActionMode()) ? GameIdCategory.COMMAND : GameIdCategory.NONE,
                         new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getValueExpr(); } },
                         new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setValueExpr(e); } });
                 break;
@@ -3425,7 +3357,8 @@ public final class BlockLayoutEngine {
                             @Override public void set(String value) { block.setActionMode(value); }
                         }
                 );
-                row.addExprChip(ParamSlot.SlotShape.CAPSULE,
+                row.addExprChip(
+                        ParamSlot.SlotShape.CAPSULE,
                         new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getValueExpr(); } },
                         new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setValueExpr(e); } });
                 break;
@@ -3581,45 +3514,6 @@ public final class BlockLayoutEngine {
                         new ParamSlot.ExprGetter() { @Override public EditorExpr get() { return block.getValueExpr(); } },
                         new ParamSlot.ExprSetter() { @Override public void set(EditorExpr e) { block.setValueExpr(e); } });
                 break;
-            case KEY_PRESS:
-                row.addLabel("press key", textColor);
-                row.addCycleChip(
-                        new ParamSlot.StringGetter() {
-                            @Override
-                            public String get() {
-                                LogicalKey k = block.getLogicalKey();
-                                return k == null ? LogicalKey.JUMP.name() : k.name();
-                            }
-                        },
-                        new ParamSlot.ActionCallback() {
-                            @Override
-                            public void run() {
-                                LogicalKey[] keys = LogicalKey.values();
-                                LogicalKey cur = block.getLogicalKey() == null ? LogicalKey.JUMP : block.getLogicalKey();
-                                block.setLogicalKey(keys[(cur.ordinal() + 1) % keys.length]);
-                            }
-                        }
-                );
-                break;
-            case SELECT_ITEM:
-                row.addLabel("select item", textColor);
-                row.addExprChip(
-                        ParamSlot.SlotShape.CAPSULE,
-                        GameIdCategory.ITEM,
-                        new ParamSlot.ExprGetter() {
-                            @Override
-                            public EditorExpr get() {
-                                return block.getItemIdExpr();
-                            }
-                        },
-                        new ParamSlot.ExprSetter() {
-                            @Override
-                            public void set(EditorExpr expr) {
-                                block.setItemIdExpr(expr);
-                            }
-                        }
-                );
-                break;
             case SELECT_SLOT:
                 row.addLabel("select slot", textColor);
                 row.addExprChip(
@@ -3634,56 +3528,6 @@ public final class BlockLayoutEngine {
                             @Override
                             public void set(EditorExpr expr) {
                                 block.setSlotExpr(expr);
-                            }
-                        }
-                );
-                break;
-            case SMOOTH_LOOK:
-                row.addLabel("look yaw", textColor);
-                row.addExprChip(
-                        ParamSlot.SlotShape.CAPSULE,
-                        new ParamSlot.ExprGetter() {
-                            @Override
-                            public EditorExpr get() {
-                                return block.getYawExpr();
-                            }
-                        },
-                        new ParamSlot.ExprSetter() {
-                            @Override
-                            public void set(EditorExpr expr) {
-                                block.setYawExpr(expr);
-                            }
-                        }
-                );
-                row.addLabel("pitch", textColor);
-                row.addExprChip(
-                        ParamSlot.SlotShape.CAPSULE,
-                        new ParamSlot.ExprGetter() {
-                            @Override
-                            public EditorExpr get() {
-                                return block.getPitchExpr();
-                            }
-                        },
-                        new ParamSlot.ExprSetter() {
-                            @Override
-                            public void set(EditorExpr expr) {
-                                block.setPitchExpr(expr);
-                            }
-                        }
-                );
-                row.addLabel("t", textColor);
-                row.addExprChip(
-                        ParamSlot.SlotShape.CAPSULE,
-                        new ParamSlot.ExprGetter() {
-                            @Override
-                            public EditorExpr get() {
-                                return block.getDurationTicksExpr();
-                            }
-                        },
-                        new ParamSlot.ExprSetter() {
-                            @Override
-                            public void set(EditorExpr expr) {
-                                block.setDurationTicksExpr(expr);
                             }
                         }
                 );
@@ -3988,66 +3832,8 @@ public final class BlockLayoutEngine {
             case STOP_THREAD:
                 row.addLabel("stop thread", textColor);
                 break;
-            case YIELD:
-                row.addLabel("yield", textColor);
-                break;
             case RETURN:
                 row.addLabel("return", textColor);
-                break;
-            case SEND_CHAT:
-                row.addLabel("send chat", textColor);
-                row.addExprChip(
-                        ParamSlot.SlotShape.CAPSULE,
-                        new ParamSlot.ExprGetter() {
-                            @Override
-                            public EditorExpr get() {
-                                return block.getValueExpr();
-                            }
-                        },
-                        new ParamSlot.ExprSetter() {
-                            @Override
-                            public void set(EditorExpr expr) {
-                                block.setValueExpr(expr);
-                            }
-                        }
-                );
-                break;
-            case RUN_COMMAND:
-                row.addLabel("run cmd", textColor);
-                row.addExprChip(
-                        ParamSlot.SlotShape.CAPSULE,
-                        new ParamSlot.ExprGetter() {
-                            @Override
-                            public EditorExpr get() {
-                                return block.getValueExpr();
-                            }
-                        },
-                        new ParamSlot.ExprSetter() {
-                            @Override
-                            public void set(EditorExpr expr) {
-                                block.setValueExpr(expr);
-                            }
-                        }
-                );
-                break;
-            case DROP_ITEM:
-                row.addLabel("drop item", textColor);
-                row.addExprChip(
-                        ParamSlot.SlotShape.CAPSULE,
-                        GameIdCategory.ITEM,
-                        new ParamSlot.ExprGetter() {
-                            @Override
-                            public EditorExpr get() {
-                                return block.getItemIdExpr();
-                            }
-                        },
-                        new ParamSlot.ExprSetter() {
-                            @Override
-                            public void set(EditorExpr expr) {
-                                block.setItemIdExpr(expr);
-                            }
-                        }
-                );
                 break;
             default:
                 row.addLabel(block.getOp().name(), textColor);

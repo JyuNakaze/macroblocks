@@ -13,7 +13,6 @@ import java.util.List;
 public final class BlockNode {
     private final String id;
     private final BlockOp op;
-    private final boolean autoYield;
     private final ExprNode condition;
     private final ExprNode countExpr;
     private final ExprNode fromExpr;
@@ -47,7 +46,6 @@ public final class BlockNode {
     private BlockNode(Builder builder) {
         this.id = builder.id;
         this.op = builder.op;
-        this.autoYield = builder.autoYield;
         this.condition = builder.condition;
         this.countExpr = builder.countExpr;
         this.fromExpr = builder.fromExpr;
@@ -85,10 +83,6 @@ public final class BlockNode {
 
     public BlockOp getOp() {
         return op;
-    }
-
-    public boolean isAutoYield() {
-        return autoYield;
     }
 
     public ExprNode getCondition() {
@@ -214,7 +208,6 @@ public final class BlockNode {
     public static final class Builder {
         private final String id;
         private final BlockOp op;
-        private boolean autoYield = true;
         private ExprNode condition;
         private ExprNode countExpr;
         private ExprNode fromExpr;
@@ -248,11 +241,6 @@ public final class BlockNode {
         private Builder(String id, BlockOp op) {
             this.id = id;
             this.op = op;
-        }
-
-        public Builder autoYield(boolean autoYield) {
-            this.autoYield = autoYield;
-            return this;
         }
 
         public Builder condition(ExprNode condition) {

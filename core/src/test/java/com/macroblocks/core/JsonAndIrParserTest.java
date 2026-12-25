@@ -28,15 +28,14 @@ public class JsonAndIrParserTest {
             + "      \"name\": \"Toggle Walk\",\n"
             + "      \"onStart\": {\n"
             + "        \"triggerType\": \"HOTKEY\",\n"
-            + "        \"hotkey\": \"key.keyboard.g\",\n"
+            + "        \"hotkey\": \"G\",\n"
             + "        \"reentryPolicy\": \"TOGGLE\",\n"
-            + "        \"priority\": 5\n"
+            + "        \"priority\": 0\n"
             + "      },\n"
             + "      \"body\": [\n"
             + "        {\n"
             + "          \"id\": \"blk_1\",\n"
             + "          \"op\": \"WHILE\",\n"
-            + "          \"autoYield\": true,\n"
             + "          \"condition\": { \"op\": \"CONST_BOOL\", \"value\": true },\n"
             + "          \"do\": [\n"
             + "            { \"id\": \"blk_2\", \"op\": \"KEY_HOLD\", \"key\": \"FORWARD\", \"ticks\": 1 }\n"
@@ -56,7 +55,6 @@ public class JsonAndIrParserTest {
             + "        {\n"
             + "          \"id\": \"blk_10\",\n"
             + "          \"op\": \"WHILE\",\n"
-            + "          \"autoYield\": true,\n"
             + "          \"condition\": { \"op\": \"CONST_BOOL\", \"value\": true },\n"
             + "          \"do\": [\n"
             + "            {\n"
@@ -64,16 +62,32 @@ public class JsonAndIrParserTest {
             + "              \"op\": \"WAIT_UNTIL\",\n"
             + "              \"condition\": {\n"
             + "                \"op\": \"LT\",\n"
-            + "                \"left\": { \"op\": \"GET_PLAYER_HUNGER\" },\n"
+            + "                \"left\": { \"op\": \"INFO_PLAYER\", \"prop\": \"HUNGER\" },\n"
             + "                \"right\": { \"op\": \"GET_VAR\", \"name\": \"hunger_threshold\" }\n"
             + "              }\n"
             + "            },\n"
             + "            {\n"
             + "              \"id\": \"blk_12\",\n"
-            + "              \"op\": \"SELECT_ITEM\",\n"
-            + "              \"itemId\": \"minecraft:cooked_beef\"\n"
-            + "            },\n"
-            + "            { \"id\": \"blk_13\", \"op\": \"KEY_HOLD\", \"key\": \"USE\", \"ticks\": 36 }\n"
+            + "              \"op\": \"IF\",\n"
+            + "              \"condition\": {\n"
+            + "                \"op\": \"GTE\",\n"
+            + "                \"left\": { \"op\": \"INFO_ITEM\", \"itemId\": \"minecraft:cooked_beef\", \"prop\": \"INV_SLOT\" },\n"
+            + "                \"right\": { \"op\": \"CONST_NUMBER\", \"value\": 0.0 }\n"
+            + "              },\n"
+            + "              \"do\": [\n"
+            + "                {\n"
+            + "                  \"id\": \"blk_13\",\n"
+            + "                  \"op\": \"MOVE_SLOT\",\n"
+            + "                  \"fromRegion\": \"PLAYER\",\n"
+            + "                  \"fromSlot\": { \"op\": \"INFO_ITEM\", \"itemId\": \"minecraft:cooked_beef\", \"prop\": \"INV_SLOT\" },\n"
+            + "                  \"toRegion\": \"PLAYER\",\n"
+            + "                  \"toSlot\": 0,\n"
+            + "                  \"count\": -1\n"
+            + "                },\n"
+            + "                { \"id\": \"blk_14\", \"op\": \"SELECT_SLOT\", \"slot\": 0 },\n"
+            + "                { \"id\": \"blk_15\", \"op\": \"KEY_HOLD\", \"key\": \"USE\", \"ticks\": 36 }\n"
+            + "              ]\n"
+            + "            }\n"
             + "          ]\n"
             + "        }\n"
             + "      ]\n"
@@ -95,9 +109,9 @@ public class JsonAndIrParserTest {
         ThreadDef walk = ir.getThreads().get(0);
         assertEquals("thread_walk", walk.getId());
         assertEquals(TriggerType.HOTKEY, walk.getOnStart().getTriggerType());
-        assertEquals("key.keyboard.g", walk.getOnStart().getHotkey());
+        assertEquals("G", walk.getOnStart().getHotkey());
         assertEquals(ReentryPolicy.TOGGLE, walk.getOnStart().getReentryPolicy());
-        assertEquals(5, walk.getOnStart().getPriority());
+        assertEquals(0, walk.getOnStart().getPriority());
         assertEquals(BlockOp.WHILE, walk.getBody().get(0).getOp());
 
         ThreadDef eat = ir.getThreads().get(1);

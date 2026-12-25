@@ -41,6 +41,7 @@ public final class UiKeyCodes {
     public static final int KEY_KP_ENTER = 335;
 
     public static final int KEY_D = 68;
+    public static final int KEY_F = 70;
     public static final int KEY_S = 83;
     public static final int KEY_Y = 89;
     public static final int KEY_Z = 90;

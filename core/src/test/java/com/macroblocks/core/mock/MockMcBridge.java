@@ -180,6 +180,17 @@ public final class MockMcBridge implements IMcBridge {
         }
     }
 
+    private java.util.function.Function<String, String> commandSyntaxValidator;
+
+    public void setCommandSyntaxValidator(java.util.function.Function<String, String> validator) {
+        this.commandSyntaxValidator = validator;
+    }
+
+    @Override
+    public String validateCommandSyntax(String rawCommand) {
+        return commandSyntaxValidator == null ? null : commandSyntaxValidator.apply(rawCommand);
+    }
+
     @Override
     public void selectHotbarSlot(int slotIndex) {
         this.selectedHotbarSlot = slotIndex;

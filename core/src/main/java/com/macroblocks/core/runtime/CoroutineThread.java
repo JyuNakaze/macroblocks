@@ -109,8 +109,6 @@ final class CoroutineThread {
     private int waitTicksRemaining;
     private int holdTicksRemaining;
     private LogicalKey heldKey;
-    private String waitingItemId;
-    private int itemPollCooldown;
     private String errorMessage;
     private int callDepth;
     private boolean stoppedExplicitly;
@@ -151,7 +149,6 @@ final class CoroutineThread {
     void stop() {
         state = ThreadState.STOPPED;
         stoppedExplicitly = true;
-        waitingItemId = null;
         heldKey = null;
         holdTicksRemaining = 0;
         waitTicksRemaining = 0;
@@ -199,25 +196,6 @@ final class CoroutineThread {
             }
             state = ThreadState.RUNNING;
             advanceTopPc();
-        } else if (state == ThreadState.WAITING_ITEM) {
-            if (itemPollCooldown > 0) {
-                itemPollCooldown--;
-                ctx.chargeGas(GasCosts.LIGHTWEIGHT);
-                return true;
-            }
-            int slot = ctx.bridge.findHotbarSlotByItemId(waitingItemId);
-            ctx.chargeGas(GasCosts.INVENTORY_SCAN);
-            if (slot >= 0 && slot <= 8) {
-                if (ctx.inputArbitrator.requestHotbarSlot(threadDef.getId(), getPriority(), slot)) {
-                    ctx.bridge.selectHotbarSlot(slot);
-                }
-                waitingItemId = null;
-                state = ThreadState.RUNNING;
-                advanceTopPc();
-            } else {
-                itemPollCooldown = ctx.config.getItemPollIntervalTicks();
-                return true;
-            }
         } else if (state == ThreadState.WAITING_CONDITION) {
             BlockNode current = topBlock();
             if (current == null || current.getOp() != BlockOp.WAIT_UNTIL) {
@@ -493,11 +471,6 @@ final class CoroutineThread {
                 state = ThreadState.WAITING_CONDITION;
                 return true;
             }
-            case YIELD:
-                ctx.chargeGas(GasCosts.LIGHTWEIGHT);
-                frame.pc++;
-                state = ThreadState.YIELDED;
-                return true;
             case STOP_THREAD:
                 ctx.chargeGas(GasCosts.LIGHTWEIGHT);
                 stop();
@@ -665,52 +638,11 @@ final class CoroutineThread {
                 state = ThreadState.HOLDING_KEY;
                 return true;
             }
-            case KEY_PRESS: {
-                ctx.chargeGas(GasCosts.LIGHTWEIGHT);
-                ctx.inputArbitrator.requestKeyHold(threadDef.getId(), getPriority(), block.getLogicalKey());
-                frame.pc++;
-                state = ThreadState.YIELDED;
-                return true;
-            }
-            case SELECT_ITEM: {
-                String itemId = evaluateExpr(block.getItemIdExpr(), ctx).asString();
-                int slot = ctx.bridge.findHotbarSlotByItemId(itemId);
-                ctx.chargeGas(GasCosts.INVENTORY_SCAN);
-                if (slot >= 0 && slot <= 8) {
-                    if (ctx.inputArbitrator.requestHotbarSlot(threadDef.getId(), getPriority(), slot)) {
-                        ctx.bridge.selectHotbarSlot(slot);
-                    }
-                    frame.pc++;
-                    return false;
-                }
-                waitingItemId = itemId;
-                itemPollCooldown = ctx.config.getItemPollIntervalTicks();
-                state = ThreadState.WAITING_ITEM;
-                ctx.bridge.showClientLog(
-                        "Thread '" + threadDef.getName() + "' waiting for item: " + itemId,
-                        LogLevel.INFO
-                );
-                return true;
-            }
             case SELECT_SLOT: {
                 int slot = (int) Math.floor(evaluateExpr(block.getSlotExpr(), ctx).asNumber());
                 ctx.chargeGas(GasCosts.LIGHTWEIGHT);
                 if (ctx.inputArbitrator.requestHotbarSlot(threadDef.getId(), getPriority(), slot)) {
                     ctx.bridge.selectHotbarSlot(slot);
-                }
-                frame.pc++;
-                return false;
-            }
-            case SMOOTH_LOOK: {
-                float yaw = (float) evaluateExpr(block.getYawExpr(), ctx).asNumber();
-                float pitch = (float) evaluateExpr(block.getPitchExpr(), ctx).asNumber();
-                int duration = (int) Math.floor(evaluateExpr(block.getDurationTicksExpr(), ctx).asNumber());
-                ctx.chargeGas(GasCosts.LIGHTWEIGHT);
-                ctx.inputArbitrator.requestSmoothLook(threadDef.getId(), getPriority(), yaw, pitch, duration);
-                if (duration > 0) {
-                    waitTicksRemaining = duration - 1;
-                    state = ThreadState.WAITING_TICKS;
-                    return true;
                 }
                 frame.pc++;
                 return false;
@@ -731,52 +663,6 @@ final class CoroutineThread {
                 ctx.bridge.setHudDisplay(key, val);
                 frame.pc++;
                 return false;
-            }
-            case SEND_CHAT: {
-                String msg = evaluateExpr(block.getValueExpr(), ctx).asString();
-                ctx.chargeGas(GasCosts.LIGHTWEIGHT);
-                if (!msg.isEmpty()) {
-                    ctx.bridge.sendChatMessage(msg);
-                }
-                frame.pc++;
-                return false;
-            }
-            case RUN_COMMAND: {
-                String cmd = evaluateExpr(block.getValueExpr(), ctx).asString();
-                ctx.chargeGas(GasCosts.LIGHTWEIGHT);
-                if (!cmd.trim().isEmpty()) {
-                    ctx.bridge.runCommand(cmd.trim());
-                }
-                frame.pc++;
-                return false;
-            }
-            case DROP_ITEM: {
-                if (block.getItemIdExpr() != null) {
-                    String itemId = evaluateExpr(block.getItemIdExpr(), ctx).asString();
-                    if (!itemId.isEmpty()) {
-                        int slot = ctx.bridge.findHotbarSlotByItemId(itemId);
-                        ctx.chargeGas(GasCosts.INVENTORY_SCAN);
-                        if (slot < 0 || slot > 8) {
-                            waitingItemId = itemId;
-                            itemPollCooldown = ctx.config.getItemPollIntervalTicks();
-                            state = ThreadState.WAITING_ITEM;
-                            ctx.bridge.showClientLog(
-                                    "Thread '" + threadDef.getName() + "' waiting for item to drop: " + itemId,
-                                    LogLevel.INFO
-                            );
-                            return true;
-                        }
-                        if (ctx.inputArbitrator.requestHotbarSlot(threadDef.getId(), getPriority(), slot)) {
-                            ctx.bridge.selectHotbarSlot(slot);
-                        }
-                    }
-                } else {
-                    ctx.chargeGas(GasCosts.LIGHTWEIGHT);
-                }
-                ctx.inputArbitrator.requestKeyHold(threadDef.getId(), getPriority(), LogicalKey.DROP);
-                frame.pc++;
-                state = ThreadState.YIELDED;
-                return true;
             }
             case KEY_ACTION: {
                 String mode = block.getActionMode() == null ? "PRESS" : block.getActionMode();
@@ -1229,24 +1115,6 @@ final class CoroutineThread {
                 double right = evaluateExprWithStack(expr.getRight(), ctx, stack).asNumber();
                 return MacroValue.ofNumber(Math.pow(left, right));
             }
-            case NEG:
-                return MacroValue.ofNumber(-evaluateExprWithStack(expr.getLeft(), ctx, stack).asNumber());
-            case ABS:
-                return MacroValue.ofNumber(Math.abs(evaluateExprWithStack(expr.getLeft(), ctx, stack).asNumber()));
-            case FLOOR:
-                return MacroValue.ofNumber(Math.floor(evaluateExprWithStack(expr.getLeft(), ctx, stack).asNumber()));
-            case CEIL:
-                return MacroValue.ofNumber(Math.ceil(evaluateExprWithStack(expr.getLeft(), ctx, stack).asNumber()));
-            case ROUND:
-                return MacroValue.ofNumber(Math.rint(evaluateExprWithStack(expr.getLeft(), ctx, stack).asNumber()));
-            case SQRT: {
-                double v = evaluateExprWithStack(expr.getLeft(), ctx, stack).asNumber();
-                if (v < 0.0) {
-                    ctx.bridge.showClientLog("SQRT of negative value: " + v + " -> 0.0", LogLevel.DEBUG);
-                    return MacroValue.ofNumber(0.0);
-                }
-                return MacroValue.ofNumber(Math.sqrt(v));
-            }
             case MIN:
                 return MacroValue.ofNumber(Math.min(
                         evaluateExprWithStack(expr.getLeft(), ctx, stack).asNumber(),
@@ -1357,36 +1225,6 @@ final class CoroutineThread {
                                 + evaluateExprWithStack(expr.getRight(), ctx, stack).asString()
                 );
             }
-            case STR_LENGTH:
-                return MacroValue.ofNumber(evaluateExprWithStack(expr.getLeft(), ctx, stack).asString().length());
-            case VEC3_X:
-                return MacroValue.ofNumber(evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3().x);
-            case VEC3_Y:
-                return MacroValue.ofNumber(evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3().y);
-            case VEC3_Z:
-                return MacroValue.ofNumber(evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3().z);
-            case VEC3_ADD:
-                return MacroValue.ofVector3(
-                        evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3()
-                                .add(evaluateExprWithStack(expr.getRight(), ctx, stack).asVector3())
-                );
-            case VEC3_SUB:
-                return MacroValue.ofVector3(
-                        evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3()
-                                .sub(evaluateExprWithStack(expr.getRight(), ctx, stack).asVector3())
-                );
-            case VEC3_SCALE:
-                return MacroValue.ofVector3(
-                        evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3()
-                                .scale(evaluateExprWithStack(expr.getRight(), ctx, stack).asNumber())
-                );
-            case VEC3_LENGTH:
-                return MacroValue.ofNumber(evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3().length());
-            case VEC3_DISTANCE:
-                return MacroValue.ofNumber(
-                        evaluateExprWithStack(expr.getLeft(), ctx, stack).asVector3()
-                                .distanceTo(evaluateExprWithStack(expr.getRight(), ctx, stack).asVector3())
-                );
             case EQ:
                 return MacroValue.ofBoolean(
                         evaluateExprWithStack(expr.getLeft(), ctx, stack)
@@ -1438,32 +1276,6 @@ final class CoroutineThread {
             }
             case NOT:
                 return MacroValue.ofBoolean(!evaluateExprWithStack(expr.getLeft(), ctx, stack).asBoolean());
-            case GET_PLAYER_POS:
-                return MacroValue.ofVector3(ctx.bridge.getPlayerPos());
-            case GET_PLAYER_YAW:
-                return MacroValue.ofNumber(ctx.bridge.getPlayerYaw());
-            case GET_PLAYER_PITCH:
-                return MacroValue.ofNumber(ctx.bridge.getPlayerPitch());
-            case GET_PLAYER_HEALTH:
-                return MacroValue.ofNumber(ctx.bridge.getPlayerHealth());
-            case GET_PLAYER_HUNGER:
-                return MacroValue.ofNumber(ctx.bridge.getPlayerHunger());
-            case FIND_HOTBAR_SLOT: {
-                String itemId = evaluateExprWithStack(expr.getItemIdExpr(), ctx, stack).asString();
-                ctx.chargeGas(GasCosts.INVENTORY_SCAN - GasCosts.LIGHTWEIGHT);
-                return MacroValue.ofNumber(ctx.bridge.findHotbarSlotByItemId(itemId));
-            }
-            case FIND_INVENTORY_SLOT: {
-                String itemId = evaluateExprWithStack(expr.getItemIdExpr(), ctx, stack).asString();
-                ctx.chargeGas(GasCosts.DEEP_INVENTORY_SCAN - GasCosts.LIGHTWEIGHT);
-                return MacroValue.ofNumber(ctx.bridge.findInventorySlotByItemId(itemId));
-            }
-            case GET_TARGETED_BLOCK: {
-                double maxDist = evaluateExprWithStack(expr.getMaxDistanceExpr(), ctx, stack).asNumber();
-                ctx.chargeGas(GasCosts.RAYCAST - GasCosts.LIGHTWEIGHT);
-                String blockId = ctx.bridge.getTargetedBlockId(maxDist);
-                return MacroValue.ofString(blockId == null ? "" : blockId);
-            }
             case IS_KEY_DOWN:
                 if (expr.getKeyCombo() != null && !expr.getKeyCombo().trim().isEmpty()) {
                     return MacroValue.ofBoolean(ctx.bridge.isPhysicalKeyComboDown(expr.getKeyCombo()));
@@ -1472,10 +1284,6 @@ final class CoroutineThread {
                     return MacroValue.ofBoolean(ctx.bridge.isRealKeyDown(expr.getLogicalKey()));
                 }
                 return MacroValue.ofBoolean(false);
-            case IS_GUI_OPEN:
-                return MacroValue.ofBoolean(ctx.bridge.isGuiOpen());
-            case IS_WINDOW_FOCUSED:
-                return MacroValue.ofBoolean(ctx.bridge.isWindowFocused());
             case INFO_PLAYER:
                 return ctx.bridge.queryPlayerInfo(expr.getInfoProp() == null
                         ? com.macroblocks.core.ir.InfoCatalog.defaultPrimaryKey(op) : expr.getInfoProp());
@@ -1642,7 +1450,6 @@ final class CoroutineThread {
         this.state = ThreadState.ERROR;
         this.stoppedExplicitly = true;
         this.errorMessage = message;
-        this.waitingItemId = null;
         this.heldKey = null;
         bridge.showClientLog(message, LogLevel.ERROR);
     }
@@ -1656,7 +1463,6 @@ final class CoroutineThread {
                 getPriority(),
                 state,
                 block == null ? null : block.getId(),
-                waitingItemId,
                 errorMessage,
                 callDepth
         );

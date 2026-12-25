@@ -44,7 +44,7 @@ public class IrSerializerRoundTripTest {
         assertEquals("thread_walk", reparsed.getThreads().get(0).getId());
         assertEquals("thread_eat", reparsed.getThreads().get(1).getId());
         assertEquals(BlockOp.WHILE, reparsed.getThreads().get(0).getBody().get(0).getOp());
-        assertEquals(3, reparsed.getThreads().get(1).getBody().get(0).getDoBlocks().size());
+        assertEquals(2, reparsed.getThreads().get(1).getBody().get(0).getDoBlocks().size());
     }
 
     @Test
@@ -80,7 +80,7 @@ public class IrSerializerRoundTripTest {
                 + "          \"id\": \"if1\",\n"
                 + "          \"op\": \"IF\",\n"
                 + "          \"condition\": { \"op\": \"NOT\", \"left\": { \"op\": \"CONST_BOOL\", \"value\": false } },\n"
-                + "          \"do\": [ { \"id\": \"rep1\", \"op\": \"REPEAT\", \"count\": 3, \"autoYield\": false, \"do\": [ { \"id\": \"k1\", \"op\": \"KEY_PRESS\", \"key\": \"JUMP\" } ] } ],\n"
+                + "          \"do\": [ { \"id\": \"rep1\", \"op\": \"REPEAT\", \"count\": 3, \"do\": [ { \"id\": \"k1\", \"op\": \"KEY_ACTION\", \"key\": \"JUMP\", \"mode\": \"PRESS\" } ] } ],\n"
                 + "          \"else\": [ { \"id\": \"c1\", \"op\": \"CALL_CUSTOM\", \"name\": \"helper\", \"args\": [42] } ]\n"
                 + "        }\n"
                 + "      ]\n"
@@ -100,7 +100,7 @@ public class IrSerializerRoundTripTest {
         assertNotNull(reparsed.findCustomBlock("helper"));
         assertEquals(1, reparsed.getThreads().get(0).getBody().get(0).getElseBlocks().size());
         assertEquals(BlockOp.REPEAT, reparsed.getThreads().get(0).getBody().get(0).getDoBlocks().get(0).getOp());
-        assertFalse(reparsed.getThreads().get(0).getBody().get(0).getDoBlocks().get(0).isAutoYield());
+        assertFalse(serialized.contains("\"autoYield\""));
     }
 
     @Test
@@ -346,7 +346,6 @@ public class IrSerializerRoundTripTest {
                 .fromExpr(num(1.0))
                 .toExpr(num(5.0))
                 .stepExpr(num(1.0))
-                .autoYield(false)
                 .doBlocks(Collections.singletonList(
                         BlockNode.builder("add_i", BlockOp.SET_VAR)
                                 .varName("sum")
@@ -360,7 +359,6 @@ public class IrSerializerRoundTripTest {
                 .fromExpr(num(4.0))
                 .toExpr(num(0.0))
                 .stepExpr(num(-2.0))
-                .autoYield(false)
                 .doBlocks(Arrays.asList(
                         BlockNode.builder("skip_2", BlockOp.IF)
                                 .condition(bin(ExprOp.EQ, getJ, num(2.0)))
@@ -378,7 +376,6 @@ public class IrSerializerRoundTripTest {
                 .fromExpr(num(1.0))
                 .toExpr(num(5.0))
                 .stepExpr(num(0.0))
-                .autoYield(false)
                 .doBlocks(Collections.singletonList(
                         BlockNode.builder("never_run", BlockOp.SET_VAR).varName("sum").valueExpr(num(999.0)).build()
                 ))
@@ -389,7 +386,6 @@ public class IrSerializerRoundTripTest {
                 .fromExpr(num(1.0))
                 .toExpr(num(10.0))
                 .stepExpr(num(1.0))
-                .autoYield(false)
                 .doBlocks(Arrays.asList(
                         BlockNode.builder("brk_at_3", BlockOp.IF)
                                 .condition(bin(ExprOp.EQ, getB, num(3.0)))

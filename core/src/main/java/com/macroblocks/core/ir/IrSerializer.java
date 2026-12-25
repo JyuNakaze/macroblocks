@@ -252,21 +252,18 @@ public final class IrSerializer {
                 writeBlockList(w, block.getDoBlocks());
                 break;
             case WHILE:
-                w.key("autoYield", false).writeBoolean(block.isAutoYield());
                 w.key("condition", false);
                 writeBoolExpr(w, block.getCondition());
                 w.key("do", false);
                 writeBlockList(w, block.getDoBlocks());
                 break;
             case REPEAT:
-                w.key("autoYield", false).writeBoolean(block.isAutoYield());
                 w.key("count", false);
                 writeExpr(w, block.getCountExpr());
                 w.key("do", false);
                 writeBlockList(w, block.getDoBlocks());
                 break;
             case FOR:
-                w.key("autoYield", false).writeBoolean(block.isAutoYield());
                 w.key("name", false).writeString(
                         block.getVarName() == null || block.getVarName().trim().isEmpty() ? "i" : block.getVarName());
                 w.key("from", false);
@@ -283,14 +280,12 @@ public final class IrSerializer {
                 writeExpr(w, block.getTicksExpr());
                 break;
             case WAIT_UNTIL:
-                w.key("autoYield", false).writeBoolean(block.isAutoYield());
                 w.key("condition", false);
                 writeBoolExpr(w, block.getCondition());
                 break;
             case BREAK:
             case CONTINUE:
             case STOP_THREAD:
-            case YIELD:
             case RETURN:
                 break;
             case SET_VAR:
@@ -333,24 +328,9 @@ public final class IrSerializer {
                 w.key("ticks", false);
                 writeExpr(w, block.getTicksExpr());
                 break;
-            case KEY_PRESS:
-                w.key("key", false).writeString(block.getLogicalKey().name());
-                break;
-            case SELECT_ITEM:
-                w.key("itemId", false);
-                writeExpr(w, block.getItemIdExpr());
-                break;
             case SELECT_SLOT:
                 w.key("slot", false);
                 writeExpr(w, block.getSlotExpr());
-                break;
-            case SMOOTH_LOOK:
-                w.key("yaw", false);
-                writeExpr(w, block.getYawExpr());
-                w.key("pitch", false);
-                writeExpr(w, block.getPitchExpr());
-                w.key("durationTicks", false);
-                writeExpr(w, block.getDurationTicksExpr());
                 break;
             case LOG:
                 w.key("message", false);
@@ -360,20 +340,6 @@ public final class IrSerializer {
             case DISPLAY:
                 w.key("value", false);
                 writeExpr(w, block.getValueExpr());
-                break;
-            case SEND_CHAT:
-                w.key("message", false);
-                writeExpr(w, block.getValueExpr());
-                break;
-            case RUN_COMMAND:
-                w.key("command", false);
-                writeExpr(w, block.getValueExpr());
-                break;
-            case DROP_ITEM:
-                if (block.getItemIdExpr() != null) {
-                    w.key("itemId", false);
-                    writeExpr(w, block.getItemIdExpr());
-                }
                 break;
             case KEY_ACTION:
                 w.key("key", false).writeString(block.getLogicalKey() == null
@@ -603,10 +569,6 @@ public final class IrSerializer {
             case MIN:
             case MAX:
             case RANDOM_RANGE:
-            case VEC3_ADD:
-            case VEC3_SUB:
-            case VEC3_SCALE:
-            case VEC3_DISTANCE:
             case EQ:
             case NEQ:
             case LT:
@@ -621,17 +583,6 @@ public final class IrSerializer {
                 w.key("right", false);
                 writeBoolExpr(w, expr.getRight());
                 break;
-            case NEG:
-            case ABS:
-            case FLOOR:
-            case CEIL:
-            case ROUND:
-            case SQRT:
-            case STR_LENGTH:
-            case VEC3_X:
-            case VEC3_Y:
-            case VEC3_Z:
-            case VEC3_LENGTH:
             case NOT:
                 w.key("left", false);
                 writeBoolExpr(w, expr.getLeft());
@@ -663,15 +614,6 @@ public final class IrSerializer {
                     writeExpr(w, expr.getRight());
                 }
                 break;
-            case FIND_HOTBAR_SLOT:
-            case FIND_INVENTORY_SLOT:
-                w.key("itemId", false);
-                writeExpr(w, expr.getItemIdExpr());
-                break;
-            case GET_TARGETED_BLOCK:
-                w.key("maxDistance", false);
-                writeExpr(w, expr.getMaxDistanceExpr());
-                break;
             case IS_KEY_DOWN:
                 if (expr.getKeyCombo() != null && !expr.getKeyCombo().trim().isEmpty()) {
                     w.key("combo", false).writeString(expr.getKeyCombo());
@@ -680,14 +622,6 @@ public final class IrSerializer {
                 } else {
                     w.key("combo", false).writeString("W");
                 }
-                break;
-            case GET_PLAYER_POS:
-            case GET_PLAYER_YAW:
-            case GET_PLAYER_PITCH:
-            case GET_PLAYER_HEALTH:
-            case GET_PLAYER_HUNGER:
-            case IS_GUI_OPEN:
-            case IS_WINDOW_FOCUSED:
                 break;
             case INFO_PLAYER:
             case INFO_NAV:

@@ -16,9 +16,6 @@
 	"icon": "assets/macroblocks/icon.png",
 	"environment": "client",
 	"entrypoints": {
-		"main": [
-			"com.macroblocks.MacroBlocks"
-		],
 		"client": [
 			"com.macroblocks.client.MacroBlocksClient"
 		],

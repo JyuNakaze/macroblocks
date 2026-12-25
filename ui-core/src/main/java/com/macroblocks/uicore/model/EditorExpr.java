@@ -229,31 +229,11 @@ public final class EditorExpr {
                 return "(" + safeLabel(left) + " ^ " + safeLabel(right) + ")";
             case NOT:
                 return "!" + safeLabel(left);
-            case GET_PLAYER_HUNGER:
-                return "hunger";
-            case GET_PLAYER_HEALTH:
-                return "health";
-            case GET_PLAYER_POS:
-                return "playerPos";
-            case GET_PLAYER_YAW:
-                return "yaw";
-            case GET_PLAYER_PITCH:
-                return "pitch";
-            case FIND_HOTBAR_SLOT:
-                return "hotbarSlot(" + safeLabel(itemIdExpr) + ")";
-            case FIND_INVENTORY_SLOT:
-                return "invSlot(" + safeLabel(itemIdExpr) + ")";
-            case GET_TARGETED_BLOCK:
-                return "targetBlock(" + safeLabel(maxDistanceExpr) + ")";
             case IS_KEY_DOWN:
                 if (keyCombo != null && !keyCombo.trim().isEmpty()) {
                     return "keyDown(" + keyCombo + ")";
                 }
                 return "keyDown(" + (logicalKey == null ? "W" : logicalKey.name()) + ")";
-            case IS_GUI_OPEN:
-                return "guiOpen";
-            case IS_WINDOW_FOCUSED:
-                return "focused";
             case INFO_BARITONE_RUNNING:
                 return "baritone 运行中";
             default:
@@ -279,8 +259,6 @@ public final class EditorExpr {
             case XOR:
             case NOT:
             case IS_KEY_DOWN:
-            case IS_GUI_OPEN:
-            case IS_WINDOW_FOCUSED:
             case INFO_BARITONE_RUNNING:
                 return true;
             default:
@@ -302,17 +280,7 @@ public final class EditorExpr {
             case LIST_LENGTH:
             case LIST_GET:
                 return 0xFF6B5B95;
-            case GET_PLAYER_POS:
-            case GET_PLAYER_YAW:
-            case GET_PLAYER_PITCH:
-            case GET_PLAYER_HEALTH:
-            case GET_PLAYER_HUNGER:
-            case FIND_HOTBAR_SLOT:
-            case FIND_INVENTORY_SLOT:
-            case GET_TARGETED_BLOCK:
             case IS_KEY_DOWN:
-            case IS_GUI_OPEN:
-            case IS_WINDOW_FOCUSED:
             case INFO_BARITONE_RUNNING:
                 return 0xFF3A6D8C;
             default:
@@ -342,13 +310,8 @@ public final class EditorExpr {
         switch (op) {
             case CONST_STRING:
             case CONCAT:
-            case GET_TARGETED_BLOCK:
                 return "abc";
             case CONST_VEC3:
-            case VEC3_ADD:
-            case VEC3_SUB:
-            case VEC3_SCALE:
-            case GET_PLAYER_POS:
                 return "xyz";
             case GET_VAR:
                 return "$";

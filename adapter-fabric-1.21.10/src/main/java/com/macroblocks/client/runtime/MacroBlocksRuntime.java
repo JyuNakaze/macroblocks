@@ -11,7 +11,6 @@ import com.macroblocks.client.storage.ScriptRepository;
 import com.macroblocks.client.storage.TrustedScriptStore;
 import com.macroblocks.client.ui.SecurityWarningScreen;
 import com.macroblocks.core.bridge.LogLevel;
-import com.macroblocks.core.ir.CustomBlockDef;
 import com.macroblocks.core.ir.IrParser;
 import com.macroblocks.core.ir.ScriptIr;
 import com.macroblocks.core.runtime.ExecutionConfig;
@@ -99,14 +98,18 @@ public final class MacroBlocksRuntime {
 
     public void onDisconnect() {
         scheduler.onWorldLeaveOrDeath();
+        resetTransientWorldControls();
+        ClientMessageTracker.clear();
+        lastLevel = null;
+        wasDead = false;
+    }
+
+    private void resetTransientWorldControls() {
         VirtualInputState.getInstance().releaseAll();
         RawInputController.releaseAll();
         SmoothCameraController.getInstance().cancel();
         bridge.stopBreakingBlock();
         bridge.getExternalPathing().cancel();
-        ClientMessageTracker.clear();
-        lastLevel = null;
-        wasDead = false;
     }
 
     public void onClientTick(Minecraft client) {
@@ -118,22 +121,18 @@ public final class MacroBlocksRuntime {
         }
 
         if (lastLevel != null && client.level != lastLevel) {
-            scheduler.onWorldLeaveOrDeath();
-            VirtualInputState.getInstance().releaseAll();
-            RawInputController.releaseAll();
-            SmoothCameraController.getInstance().cancel();
-            bridge.getExternalPathing().cancel();
+            if (config.isStopOnWorldChangeOrDeath()) {
+                scheduler.onWorldLeaveOrDeath();
+                resetTransientWorldControls();
+            }
             wasDead = false;
         }
         lastLevel = client.level;
 
         boolean dead = client.player.isDeadOrDying();
-        if (dead && !wasDead) {
+        if (dead && !wasDead && config.isStopOnWorldChangeOrDeath()) {
             scheduler.onWorldLeaveOrDeath();
-            VirtualInputState.getInstance().releaseAll();
-            RawInputController.releaseAll();
-            SmoothCameraController.getInstance().cancel();
-            bridge.getExternalPathing().cancel();
+            resetTransientWorldControls();
         }
         wasDead = dead;
 
@@ -186,21 +185,21 @@ public final class MacroBlocksRuntime {
         return true;
     }
 
-    public void loadScriptByName(String rawName) throws Exception {
-        String normalized = ScriptRepository.normalizeFileName(rawName);
-        ScriptIr ir = repository.loadScript(normalized);
-        activateParsedScript(normalized, ir);
-    }
-
     private void activateParsedScript(String normalizedFile, ScriptIr ir) {
         scheduler.loadScript(ir);
-        VirtualInputState.getInstance().releaseAll();
-        RawInputController.releaseAll();
-        SmoothCameraController.getInstance().cancel();
-        bridge.getExternalPathing().cancel();
+        resetTransientWorldControls();
         this.activeScriptFile = normalizedFile;
         this.activeScriptName = ir.getScriptName();
         bridge.showClientLog("Loaded script '" + ir.getScriptName() + "' (" + normalizedFile + ")", LogLevel.INFO);
+    }
+
+    public boolean saveAndActivateFromEditor(String rawName, ScriptIr script) throws Exception {
+        String normalized = ScriptRepository.normalizeFileName(rawName);
+        repository.saveScript(normalized, script);
+        String rawJson = repository.readRawScript(normalized);
+        String hash = TrustedScriptStore.sha256Hex(rawJson);
+        trustedStore.trust(hash);
+        return requestLoadScript(normalized, true);
     }
 
     public boolean reloadActiveScript() throws Exception {
@@ -215,13 +214,7 @@ public final class MacroBlocksRuntime {
     }
 
     public PreflightReport validateScript(ScriptIr script) {
-        return PreflightValidator.validate(script, bridge, name -> {
-            try {
-                return repository.loadCustomBlock(name);
-            } catch (Exception e) {
-                return null;
-            }
-        });
+        return PreflightValidator.validate(script, bridge);
     }
 
     public SecurityScanReport scanScript(ScriptIr script) {
@@ -238,11 +231,7 @@ public final class MacroBlocksRuntime {
 
     public void emergencyStop() {
         scheduler.emergencyStop();
-        VirtualInputState.getInstance().releaseAll();
-        RawInputController.releaseAll();
-        SmoothCameraController.getInstance().cancel();
-        bridge.stopBreakingBlock();
-        bridge.getExternalPathing().cancel();
+        resetTransientWorldControls();
         killSwitchBannerUntilMs = System.currentTimeMillis() + 3000L;
     }
 
@@ -291,13 +280,5 @@ public final class MacroBlocksRuntime {
 
     public ScriptRepository getRepository() {
         return repository;
-    }
-
-    public CustomBlockDef loadCustomBlockSafe(String name) {
-        try {
-            return repository.loadCustomBlock(name);
-        } catch (Exception e) {
-            return null;
-        }
     }
 }

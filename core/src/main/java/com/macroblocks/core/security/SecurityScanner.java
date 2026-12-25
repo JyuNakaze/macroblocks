@@ -44,35 +44,7 @@ public final class SecurityScanner {
         for (BlockNode block : blocks) {
             String blockId = block.getId() == null ? "" : block.getId();
             switch (block.getOp()) {
-                case SEND_CHAT:
-                    findings.add(new SecurityFinding(
-                            SecurityFinding.FindingKind.SEND_CHAT,
-                            SecurityFinding.Severity.HIGH,
-                            location,
-                            blockId,
-                            "Sends chat message: " + describeExpr(block.getValueExpr())
-                    ));
-                    break;
-                case RUN_COMMAND:
-                    findings.add(new SecurityFinding(
-                            SecurityFinding.FindingKind.RUN_COMMAND,
-                            SecurityFinding.Severity.CRITICAL,
-                            location,
-                            blockId,
-                            "Executes command: " + describeExpr(block.getValueExpr())
-                    ));
-                    break;
-                case DROP_ITEM:
-                    findings.add(new SecurityFinding(
-                            SecurityFinding.FindingKind.DROP_ITEM,
-                            SecurityFinding.Severity.HIGH,
-                            location,
-                            blockId,
-                            "Drops item: " + describeExpr(block.getItemIdExpr())
-                    ));
-                    break;
                 case KEY_HOLD:
-                case KEY_PRESS:
                 case KEY_ACTION:
                     if (block.getLogicalKey() == LogicalKey.DROP
                             && !"UP".equals(block.getActionMode())

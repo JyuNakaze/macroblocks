@@ -37,7 +37,7 @@
 - `IS_KEY_DOWN` 现使用物理按键字段 `"combo"`（如 `"W"`、`"LCTRL+M"`、`"ESC"`）；解析器仍兼容旧版逻辑键字段 `"key"`（如 `"FORWARD"`）。
 - `DISPLAY` 使用 `"value"` 字段存放任意待显示表达式（支持标量、`VECTOR3` 与 `LIST`）。
 - `CONCAT`（编辑器显示为 `text`）支持多段数组字段 `"parts": [ExprNode, ...]`；解析器同时兼容旧版 `"left"` / `"right"` 二元写法。
-- `FOR` 循环携带 `name`（默认 `"i"`）、`from`、`to`、`step`、`autoYield` 与 `do` 循环体。
+- `FOR` 循环携带 `name`（默认 `"i"`）、`from`、`to`、`step` 与 `do` 循环体。
 - `customBlocks` 除 `name`、`params`、`body` 外，支持可选的签名片段与画布位置字段（向后兼容旧版不含这些字段的脚本）：
   - `signature`：可选数组，元素为 `{ "kind": "TEXT", "text": "..." }` 或 `{ "kind": "PARAM", "text": "参数名" }`，用于还原紫色定义顶帽与所见即所得 `CALL_CUSTOM` 的文本/参数交错顺序。
   - `x` / `y`：可选浮点数，记录紫色定义顶帽在编辑器画布上的坐标（同时存在时启用自定义位置）。

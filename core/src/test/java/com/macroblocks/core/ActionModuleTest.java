@@ -53,7 +53,7 @@ public class ActionModuleTest {
                 BlockNode.builder("a3", BlockOp.MOUSE_ACTION).actionTarget("RIGHT").actionMode("CLICK").build(),
                 BlockNode.builder("a4", BlockOp.MOUSE_MOVE).yawExpr(num(12)).pitchExpr(num(-8)).actionMode("RELATIVE").build(),
                 BlockNode.builder("a5", BlockOp.LOOK_ACTION).actionMode("RELATIVE").yawExpr(num(200)).pitchExpr(num(120)).durationTicksExpr(num(5)).build(),
-                BlockNode.builder("y_cam", BlockOp.YIELD).build(),
+                BlockNode.builder("y_cam", BlockOp.WAIT_TICKS).ticksExpr(num(1)).build(),
                 BlockNode.builder("a6", BlockOp.LOOK_AT).targetPosExpr(vec(3, 4, 5)).durationTicksExpr(num(4)).build(),
                 BlockNode.builder("a7", BlockOp.CAMERA_VIEW).actionMode("THIRD_PERSON_BACK").build(),
                 BlockNode.builder("a8", BlockOp.MOVE_SLOT).actionTarget("CONTAINER").slotExpr(num(2)).secondaryTarget("PLAYER").toSlotExpr(num(9)).countExpr(num(-1)).build(),
@@ -432,7 +432,7 @@ public class ActionModuleTest {
         bridge.registerValidBlockId("minecraft:emerald_ore");
 
         com.macroblocks.core.validation.PreflightReport report =
-                com.macroblocks.core.validation.PreflightValidator.validate(parsed, bridge, null);
+                com.macroblocks.core.validation.PreflightValidator.validate(parsed, bridge);
         assertFalse(report.isValid());
         assertEquals(1, report.getIssues().size());
         assertEquals("minecraft:bad_ore", report.getIssues().get(0).getInvalidValue());

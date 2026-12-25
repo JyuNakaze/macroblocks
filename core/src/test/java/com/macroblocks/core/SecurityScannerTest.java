@@ -26,7 +26,7 @@ public class SecurityScannerTest {
                 + "      \"name\": \"nuke_helper\",\n"
                 + "      \"params\": [],\n"
                 + "      \"body\": [\n"
-                + "        { \"id\": \"cb1\", \"op\": \"RUN_COMMAND\", \"command\": \"/gamemode creative\" }\n"
+                + "        { \"id\": \"cb1\", \"op\": \"CHAT_ACTION\", \"mode\": \"RUN_COMMAND\", \"text\": \"/gamemode creative\" }\n"
                 + "      ]\n"
                 + "    }\n"
                 + "  ],\n"
@@ -35,9 +35,9 @@ public class SecurityScannerTest {
                 + "      \"id\": \"t1\",\n"
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 5 },\n"
                 + "      \"body\": [\n"
-                + "        { \"id\": \"b1\", \"op\": \"SEND_CHAT\", \"message\": \"hello all\" },\n"
-                + "        { \"id\": \"b2\", \"op\": \"DROP_ITEM\", \"itemId\": \"minecraft:diamond\" },\n"
-                + "        { \"id\": \"b3\", \"op\": \"KEY_PRESS\", \"key\": \"DROP\" }\n"
+                + "        { \"id\": \"b1\", \"op\": \"CHAT_ACTION\", \"mode\": \"SEND_CHAT\", \"text\": \"hello all\" },\n"
+                + "        { \"id\": \"b2\", \"op\": \"SESSION_ACTION\", \"mode\": \"DISCONNECT\" },\n"
+                + "        { \"id\": \"b3\", \"op\": \"KEY_ACTION\", \"key\": \"DROP\", \"mode\": \"PRESS\" }\n"
                 + "      ]\n"
                 + "    }\n"
                 + "  ]\n"
@@ -58,7 +58,12 @@ public class SecurityScannerTest {
         // Verify runtime execution of SEND_CHAT and RUN_COMMAND via MockMcBridge
         MockMcBridge bridge = new MockMcBridge();
         bridge.setHotbarItem(0, "minecraft:diamond");
-        ScriptScheduler scheduler = new ScriptScheduler(bridge);
+        ScriptScheduler scheduler = new ScriptScheduler(
+                bridge,
+                com.macroblocks.core.runtime.ExecutionConfig.defaults(),
+                com.macroblocks.core.runtime.LifecycleConfig.defaults(),
+                () -> 0L
+        );
         scheduler.loadScript(reparsed);
         scheduler.tick();
         assertEquals(1, bridge.getSentChats().size());

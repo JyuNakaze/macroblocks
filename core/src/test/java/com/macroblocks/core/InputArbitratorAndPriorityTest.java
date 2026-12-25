@@ -107,7 +107,7 @@ public class InputArbitratorAndPriorityTest {
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 2 },\n"
                 + "      \"body\": [\n"
                 + "        { \"id\": \"l1\", \"op\": \"SELECT_SLOT\", \"slot\": 1 },\n"
-                + "        { \"id\": \"l2\", \"op\": \"SMOOTH_LOOK\", \"yaw\": 10, \"pitch\": 5, \"durationTicks\": 2 },\n"
+                + "        { \"id\": \"l2\", \"op\": \"LOOK_ACTION\", \"mode\": \"ABSOLUTE\", \"yaw\": 10, \"pitch\": 5, \"durationTicks\": 2 },\n"
                 + "        { \"id\": \"l3\", \"op\": \"KEY_HOLD\", \"key\": \"BACK\", \"ticks\": 1 }\n"
                 + "      ]\n"
                 + "    },\n"
@@ -116,7 +116,7 @@ public class InputArbitratorAndPriorityTest {
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 10 },\n"
                 + "      \"body\": [\n"
                 + "        { \"id\": \"h1\", \"op\": \"SELECT_SLOT\", \"slot\": 7 },\n"
-                + "        { \"id\": \"h2\", \"op\": \"SMOOTH_LOOK\", \"yaw\": 180, \"pitch\": -10, \"durationTicks\": 3 },\n"
+                + "        { \"id\": \"h2\", \"op\": \"LOOK_ACTION\", \"mode\": \"ABSOLUTE\", \"yaw\": 180, \"pitch\": -10, \"durationTicks\": 3 },\n"
                 + "        { \"id\": \"h3\", \"op\": \"KEY_HOLD\", \"key\": \"FORWARD\", \"ticks\": 1 }\n"
                 + "      ]\n"
                 + "    }\n"
@@ -138,14 +138,14 @@ public class InputArbitratorAndPriorityTest {
         assertEquals("high_prio", scheduler.getInputArbitrator().getLastCameraWinnerThreadId());
         assertEquals(180.0f, bridge.getLookHistory().get(0).targetYaw);
 
-        // SMOOTH_LOOK auto-waits its duration (low=2 ticks, high=3 ticks) before running KEY_HOLD
+        // LOOK_ACTION auto-waits its duration (low=2 ticks, high=3 ticks) before running KEY_HOLD
         scheduler.tick();
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
         scheduler.tick();
         assertTrue(bridge.isVirtualKeyDown(LogicalKey.BACK));
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
 
-        // On tick 4 high_prio finishes SMOOTH_LOOK(3) and wins opposing FORWARD over low_prio
+        // On tick 4 high_prio finishes LOOK_ACTION(3) and wins opposing FORWARD over low_prio
         scheduler.tick();
         assertTrue(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.BACK));

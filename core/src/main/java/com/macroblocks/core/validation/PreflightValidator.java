@@ -11,7 +11,6 @@ import com.macroblocks.core.ir.ThreadDef;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Function;
 
 /**
  * Validates item IDs, block IDs, and custom block references against IMcBridge before script execution.
@@ -23,14 +22,6 @@ public final class PreflightValidator {
     }
 
     public static PreflightReport validate(ScriptIr script, IMcBridge bridge) {
-        return validate(script, bridge, null);
-    }
-
-    public static PreflightReport validate(
-            ScriptIr script,
-            IMcBridge bridge,
-            Function<String, CustomBlockDef> externalCustomBlockLookup
-    ) {
         if (script == null || bridge == null) {
             return PreflightReport.empty();
         }
@@ -40,11 +31,11 @@ public final class PreflightValidator {
             if (thread.getOnStart().getCondition() != null) {
                 validateExpr(thread.getOnStart().getCondition(), loc, "", bridge, issues);
             }
-            validateBlocks(thread.getBody(), loc, script, bridge, externalCustomBlockLookup, issues);
+            validateBlocks(thread.getBody(), loc, script, bridge, issues);
         }
         for (CustomBlockDef custom : script.getCustomBlocks()) {
             String loc = "customBlock:" + custom.getName();
-            validateBlocks(custom.getBody(), loc, script, bridge, externalCustomBlockLookup, issues);
+            validateBlocks(custom.getBody(), loc, script, bridge, issues);
         }
         return new PreflightReport(issues);
     }
@@ -54,7 +45,6 @@ public final class PreflightValidator {
             String location,
             ScriptIr script,
             IMcBridge bridge,
-            Function<String, CustomBlockDef> externalCustomBlockLookup,
             List<ValidationIssue> issues
     ) {
         if (blocks == null) {
@@ -62,15 +52,7 @@ public final class PreflightValidator {
         }
         for (BlockNode block : blocks) {
             String blockId = block.getId() == null ? "" : block.getId();
-            if (block.getOp() == BlockOp.SELECT_ITEM) {
-                checkConstItemId(block.getItemIdExpr(), location, blockId, bridge, issues);
-            } else if (block.getOp() == BlockOp.DROP_ITEM && block.getItemIdExpr() != null) {
-                if (block.getItemIdExpr().getOp() == ExprOp.CONST_STRING
-                        && block.getItemIdExpr().getStringValue() != null
-                        && !block.getItemIdExpr().getStringValue().trim().isEmpty()) {
-                    checkConstItemId(block.getItemIdExpr(), location, blockId, bridge, issues);
-                }
-            } else if (block.getOp() == BlockOp.BARITONE_MINE) {
+            if (block.getOp() == BlockOp.BARITONE_MINE) {
                 List<ExprNode> targets = !block.getArgs().isEmpty()
                         ? block.getArgs()
                         : (block.getItemIdExpr() != null
@@ -85,10 +67,25 @@ public final class PreflightValidator {
                         }
                     }
                 }
+            } else if (block.getOp() == BlockOp.CHAT_ACTION
+                    && "RUN_COMMAND".equals(block.getActionMode())
+                    && block.getValueExpr() != null
+                    && block.getValueExpr().getOp() == ExprOp.CONST_STRING) {
+                String rawCmd = block.getValueExpr().getStringValue();
+                String cmdErr = bridge.validateCommandSyntax(rawCmd);
+                if (cmdErr != null && !cmdErr.trim().isEmpty()) {
+                    issues.add(new ValidationIssue(
+                            ValidationIssue.IssueKind.INVALID_COMMAND_SYNTAX,
+                            location,
+                            blockId,
+                            rawCmd,
+                            "命令语法错误: " + cmdErr.trim(),
+                            null
+                    ));
+                }
             } else if (block.getOp() == BlockOp.CALL_CUSTOM) {
                 String name = block.getCustomBlockName();
-                boolean found = script.findCustomBlock(name) != null
-                        || (externalCustomBlockLookup != null && externalCustomBlockLookup.apply(name) != null);
+                boolean found = script.findCustomBlock(name) != null;
                 if (!found) {
                     issues.add(new ValidationIssue(
                             ValidationIssue.IssueKind.UNKNOWN_CUSTOM_BLOCK,
@@ -118,8 +115,8 @@ public final class PreflightValidator {
                 validateExpr(arg, location, blockId, bridge, issues);
             }
 
-            validateBlocks(block.getDoBlocks(), location, script, bridge, externalCustomBlockLookup, issues);
-            validateBlocks(block.getElseBlocks(), location, script, bridge, externalCustomBlockLookup, issues);
+            validateBlocks(block.getDoBlocks(), location, script, bridge, issues);
+            validateBlocks(block.getElseBlocks(), location, script, bridge, issues);
         }
     }
 
@@ -134,7 +131,7 @@ public final class PreflightValidator {
             return;
         }
         ExprOp op = expr.getOp();
-        if (op == ExprOp.FIND_HOTBAR_SLOT || op == ExprOp.FIND_INVENTORY_SLOT || op == ExprOp.INFO_ITEM) {
+        if (op == ExprOp.INFO_ITEM) {
             checkConstItemId(expr.getItemIdExpr(), location, blockId, bridge, issues);
         } else if (op == ExprOp.INFO_FIND_BLOCK) {
             if (expr.getItemIdExpr() != null && expr.getItemIdExpr().getOp() == ExprOp.CONST_STRING) {
@@ -144,9 +141,9 @@ public final class PreflightValidator {
             ExprNode left = expr.getLeft();
             ExprNode right = expr.getRight();
             if (left != null && right != null) {
-                if (left.getOp() == ExprOp.GET_TARGETED_BLOCK && right.getOp() == ExprOp.CONST_STRING) {
+                if (isInfoTargetBlockId(left) && right.getOp() == ExprOp.CONST_STRING) {
                     checkConstBlockId(right.getStringValue(), location, blockId, bridge, issues);
-                } else if (right.getOp() == ExprOp.GET_TARGETED_BLOCK && left.getOp() == ExprOp.CONST_STRING) {
+                } else if (isInfoTargetBlockId(right) && left.getOp() == ExprOp.CONST_STRING) {
                     checkConstBlockId(left.getStringValue(), location, blockId, bridge, issues);
                 }
             }
@@ -162,6 +159,14 @@ public final class PreflightValidator {
         for (ExprNode part : expr.getParts()) {
             validateExpr(part, location, blockId, bridge, issues);
         }
+    }
+
+    private static boolean isInfoTargetBlockId(ExprNode expr) {
+        if (expr == null || expr.getOp() != ExprOp.INFO_TARGET) {
+            return false;
+        }
+        String prop = expr.getInfoProp();
+        return prop == null || prop.isEmpty() || "BLOCK_ID".equals(prop);
     }
 
     private static void checkConstItemId(

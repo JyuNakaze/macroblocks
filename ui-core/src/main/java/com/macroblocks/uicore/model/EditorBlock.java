@@ -17,7 +17,6 @@ public final class EditorBlock {
 
     private String id;
     private BlockOp op;
-    private boolean autoYield = true;
     private EditorExpr condition;
     private EditorExpr countExpr;
     private EditorExpr fromExpr;
@@ -79,7 +78,6 @@ public final class EditorBlock {
 
     public static EditorBlock fromBlockNode(BlockNode node) {
         EditorBlock b = new EditorBlock(node.getId(), node.getOp());
-        b.autoYield = node.isAutoYield();
         b.condition = node.getCondition() != null ? EditorExpr.fromExprNode(node.getCondition()) : null;
         b.countExpr = node.getCountExpr() != null ? EditorExpr.fromExprNode(node.getCountExpr()) : null;
         b.fromExpr = node.getFromExpr() != null ? EditorExpr.fromExprNode(node.getFromExpr()) : null;
@@ -124,7 +122,6 @@ public final class EditorBlock {
 
     public BlockNode toBlockNode() {
         BlockNode.Builder b = BlockNode.builder(id, op)
-                .autoYield(autoYield)
                 .varName(varName)
                 .customBlockName(customBlockName)
                 .message(message)
@@ -190,7 +187,6 @@ public final class EditorBlock {
 
     public EditorBlock deepCopy(boolean regenerateIds) {
         EditorBlock copy = new EditorBlock(regenerateIds ? nextId() : id, op);
-        copy.autoYield = autoYield;
         copy.condition = condition != null ? condition.deepCopy() : null;
         copy.countExpr = countExpr != null ? countExpr.deepCopy() : null;
         copy.fromExpr = fromExpr != null ? fromExpr.deepCopy() : null;
@@ -272,7 +268,6 @@ public final class EditorBlock {
             case FOR:
             case WAIT_TICKS:
             case WAIT_UNTIL:
-            case YIELD:
             case LOG:
             case DISPLAY:
             case BROADCAST:
@@ -292,9 +287,6 @@ public final class EditorBlock {
             case CALL_CUSTOM:
             case RETURN:
                 return 0xFF7E3AF2; // Custom: Ender Violet
-            case SEND_CHAT:
-            case RUN_COMMAND:
-            case DROP_ITEM:
             case CHAT_ACTION:
             case SESSION_ACTION:
                 return 0xFFB91C3C; // Sensitive Actions: Redstone Crimson
@@ -322,14 +314,6 @@ public final class EditorBlock {
 
     public void setOp(BlockOp op) {
         this.op = op;
-    }
-
-    public boolean isAutoYield() {
-        return autoYield;
-    }
-
-    public void setAutoYield(boolean autoYield) {
-        this.autoYield = autoYield;
     }
 
     public EditorExpr getCondition() {

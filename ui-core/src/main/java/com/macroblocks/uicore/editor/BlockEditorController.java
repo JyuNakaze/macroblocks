@@ -3,7 +3,6 @@ package com.macroblocks.uicore.editor;
 import com.macroblocks.core.ir.BlockNode;
 import com.macroblocks.core.ir.BlockOp;
 import com.macroblocks.core.ir.CustomBlockDef;
-import com.macroblocks.core.ir.CustomBlockPackager;
 import com.macroblocks.core.ir.CustomBlockParam;
 import com.macroblocks.core.ir.CustomBlockPart;
 import com.macroblocks.core.ir.ExprOp;
@@ -61,6 +60,7 @@ public final class BlockEditorController {
 
     public enum RailTab {
         MENU("MENU", "主菜单与文件", null),
+        SEARCH("SEARCH", "搜索指令", null),
         FLOW("FLOW", "流程", ToolboxPalette.Category.FLOW),
         OPERATORS("OPERATORS", "运算", ToolboxPalette.Category.OPERATORS),
         INFORMATION("INFORMATION", "信息", ToolboxPalette.Category.INFORMATION),
@@ -374,6 +374,15 @@ public final class BlockEditorController {
     private boolean exitConfirmDialogOpen = false;
     private Rect exitDialogRect = new Rect(0, 0, 0, 0);
     private Rect exitDialogSaveRect = new Rect(0, 0, 0, 0);
+
+    // Search drawer state (left rail 🔍 / Ctrl+F)
+    private String searchQuery = "";
+    private boolean searchInputFocused = false;
+    private RailTab lastNonSearchTab = RailTab.FLOW;
+    private Rect searchInputRect = new Rect(0, 0, 0, 0);
+    private Rect searchClearRect = new Rect(0, 0, 0, 0);
+    private List<ToolboxPalette.PaletteEntry> cachedSearchEntries = Collections.emptyList();
+    private CommandAssistResult activeCommandAssist = CommandAssistResult.EMPTY;
     private Rect exitDialogDiscardRect = new Rect(0, 0, 0, 0);
     private Rect exitDialogCancelRect = new Rect(0, 0, 0, 0);
 
@@ -661,11 +670,14 @@ public final class BlockEditorController {
             renderVarManageDialog(rc, mouseX, mouseY);
         }
 
-        // 5. Inline text editor overlay & Game ID autocomplete popup
+        // 5. Inline text editor overlay & Game ID / Command autocomplete popup
         if (inlineEditor.isActive()) {
             renderInlineEditor(rc);
             if (isSuggestPopupOpen()) {
                 renderActiveSuggestPopup(rc, mouseX, mouseY);
+            }
+            if (activeSuggestCategory == GameIdCategory.COMMAND) {
+                renderCommandAssistBar(rc);
             }
         }
 
@@ -1448,6 +1460,7 @@ public final class BlockEditorController {
 
     private void drawRailIcon(IRenderContext rc, String id, int x, int y, int color) {
         if ("MENU".equals(id)) UiIcons.drawMenu(rc, x, y, color);
+        else if ("SEARCH".equals(id)) UiIcons.drawSearch(rc, x, y, color);
         else if ("FLOW".equals(id)) UiIcons.drawFlow(rc, x, y, color);
         else if ("OPERATORS".equals(id)) UiIcons.drawOperators(rc, x, y, color);
         else if ("INFORMATION".equals(id)) UiIcons.drawInformation(rc, x, y, color);
@@ -1460,7 +1473,7 @@ public final class BlockEditorController {
     }
 
     private int getRailTabAccent(RailTab tab) {
-        if (tab == null || tab == RailTab.MENU) {
+        if (tab == null || tab == RailTab.MENU || tab == RailTab.SEARCH) {
             return 0xFF00A8E8;
         }
         return tab.paletteCategory.color;
@@ -1476,7 +1489,7 @@ public final class BlockEditorController {
         rc.fillRect(dx, DRAWER_HEADER_HEIGHT - 1, DRAWER_WIDTH - 1, 1, 0xFF2B313C);
         String headerTitle = activeRailTab == RailTab.MENU
                 ? "菜单"
-                : activeRailTab.paletteCategory.zhLabel;
+                : (activeRailTab == RailTab.SEARCH ? "搜索指令" : activeRailTab.paletteCategory.zhLabel);
         rc.drawText(headerTitle, dx + 10, BlockShapeRenderer.centerTextY(0, DRAWER_HEADER_HEIGHT, rc), 0xFFE2E8F0, false);
 
         boolean closeHover = drawerCloseRect.contains(mouseX, mouseY);
@@ -1547,10 +1560,54 @@ public final class BlockEditorController {
     }
 
     private void renderPaletteDrawer(IRenderContext rc, int mouseX, int mouseY) {
-        int listTop = DRAWER_HEADER_HEIGHT + 4;
+        boolean isSearch = (activeRailTab == RailTab.SEARCH);
+        if (isSearch) {
+            Rect sr = searchInputRect;
+            boolean focused = searchInputFocused;
+            rc.fillRect(sr.x, sr.y, sr.w, sr.h, 0xFF0F1319);
+            rc.drawBorder(sr.x, sr.y, sr.w, sr.h, focused ? 0xFF38BDF8 : 0xFF334155, 1);
+            int tx = sr.x + 6;
+            int ty = BlockShapeRenderer.centerTextY(sr.y, sr.h, rc);
+            int maxTextW = Math.max(20, sr.w - (searchQuery.isEmpty() ? 12 : 24));
+            if (searchQuery.isEmpty()) {
+                rc.drawText("输入中英文关键词...", tx, ty, 0xFF64748B, false);
+                if (focused && ((System.currentTimeMillis() / 500L) % 2L == 0L)) {
+                    rc.fillRect(tx, sr.y + 4, 1, Math.max(6, sr.h - 8), 0xFF38BDF8);
+                }
+            } else {
+                String disp = searchQuery;
+                while (!disp.isEmpty() && rc.measureTextWidth(disp) > maxTextW) {
+                    disp = disp.substring(1);
+                }
+                rc.drawText(disp, tx, ty, 0xFFF8FAFC, false);
+                if (focused && ((System.currentTimeMillis() / 500L) % 2L == 0L)) {
+                    int cx = tx + rc.measureTextWidth(disp);
+                    rc.fillRect(cx, sr.y + 4, 1, Math.max(6, sr.h - 8), 0xFF38BDF8);
+                }
+                boolean clrHover = searchClearRect.contains(mouseX, mouseY);
+                rc.drawText("x", searchClearRect.x + 4,
+                        BlockShapeRenderer.centerTextY(searchClearRect.y, searchClearRect.h, rc),
+                        clrHover ? 0xFFFFFFFF : 0xFF94A3B8, false);
+            }
+        }
+
+        int listTop = isSearch ? (DRAWER_HEADER_HEIGHT + 34) : (DRAWER_HEADER_HEIGHT + 4);
         int listBottom = getPaletteListBottom();
         int listH = Math.max(1, listBottom - listTop);
         rc.enableScissor(RAIL_WIDTH, listTop, DRAWER_WIDTH - 1, listH);
+
+        if (isSearch && paletteButtons.isEmpty()) {
+            String hint = searchQuery.trim().isEmpty()
+                    ? "支持中英文与下拉项搜索"
+                    : "未找到匹配指令";
+            String subHint = searchQuery.trim().isEmpty()
+                    ? "如：饥饿、破坏、视角、for"
+                    : "";
+            rc.drawText(hint, RAIL_WIDTH + 10, listTop + 12, 0xFF94A3B8, false);
+            if (!subHint.isEmpty()) {
+                rc.drawText(subHint, RAIL_WIDTH + 10, listTop + 26, 0xFF64748B, false);
+            }
+        }
 
         for (PaletteButton pb : paletteButtons) {
             Rect r = pb.bounds;
@@ -1738,7 +1795,10 @@ public final class BlockEditorController {
 
         List<String> suggestions = activeQuickFixIssue.getSuggestions();
         if (suggestions.isEmpty()) {
-            rc.drawText("No close registry IDs found. Edit ID inline.", r.x + 8, quickFixReplaceAllRect.bottom() + 6, 0xFF94A3B8, false);
+            String emptyHint = activeQuickFixIssue.getKind() == ValidationIssue.IssueKind.INVALID_COMMAND_SYNTAX
+                    ? "请单击指令槽修改命令文本"
+                    : "No close registry IDs found. Edit ID inline.";
+            rc.drawText(emptyHint, r.x + 8, quickFixReplaceAllRect.bottom() + 6, 0xFF94A3B8, false);
         } else {
             for (int i = 0; i < quickFixSuggestionRects.size() && i < suggestions.size(); i++) {
                 Rect sr = quickFixSuggestionRects.get(i);
@@ -1751,9 +1811,14 @@ public final class BlockEditorController {
     }
 
     private void renderInlineEditor(IRenderContext rc) {
-        boolean invalid = inlineEditor.isInvalidInput();
+        boolean invalid = inlineEditor.isInvalidInput()
+                || (activeSuggestCategory == GameIdCategory.COMMAND && activeCommandAssist.hasError());
         if (liveEditCanvasActive) {
-            if (invalid && !inlineEditor.getValidationMessage().isEmpty()) {
+            Rect liveBounds = inlineEditor.getScreenBounds();
+            if (activeSuggestCategory == GameIdCategory.COMMAND && activeCommandAssist.hasError() && liveBounds != null) {
+                rc.drawBorder(liveBounds.x - 1, liveBounds.y - 1, liveBounds.w + 2, liveBounds.h + 2, 0xFFEF4444, 1);
+            }
+            if (inlineEditor.isInvalidInput() && !inlineEditor.getValidationMessage().isEmpty()) {
                 renderTopValidationBanner(rc, inlineEditor.getValidationMessage());
             }
             return;
@@ -2181,6 +2246,21 @@ public final class BlockEditorController {
             if (activeRailTab == RailTab.MENU) {
                 return handleMenuDrawerClick(mouseX, mouseY);
             }
+            if (activeRailTab == RailTab.SEARCH) {
+                if (!searchQuery.isEmpty() && searchClearRect.contains(mouseX, mouseY) && button == 0) {
+                    searchQuery = "";
+                    searchInputFocused = true;
+                    refreshSearchResults();
+                    playSound(UiSoundEvent.BUTTON_CLICK);
+                    return true;
+                }
+                if (searchInputRect.contains(mouseX, mouseY) && button == 0) {
+                    searchInputFocused = true;
+                    playSound(UiSoundEvent.BUTTON_CLICK);
+                    return true;
+                }
+                searchInputFocused = false;
+            }
             if (isVarOrListTab() && addVariableButtonRect.contains(mouseX, mouseY) && button == 0) {
                 pressedControlId = "add_var_plus";
                 playSound(UiSoundEvent.BUTTON_CLICK);
@@ -2543,10 +2623,27 @@ public final class BlockEditorController {
             return;
         }
         creatingVarActive = false;
+        if (tab == RailTab.SEARCH) {
+            if (this.activeRailTab == RailTab.SEARCH && this.drawerOpen) {
+                setDrawerOpenPreservingCanvas(false);
+                searchInputFocused = false;
+            } else {
+                if (this.activeRailTab != RailTab.SEARCH) {
+                    this.lastNonSearchTab = this.activeRailTab;
+                }
+                this.activeRailTab = RailTab.SEARCH;
+                setDrawerOpenPreservingCanvas(true);
+                searchInputFocused = true;
+                refreshSearchResults();
+            }
+            return;
+        }
+        searchInputFocused = false;
         if (this.activeRailTab == tab) {
             setDrawerOpenPreservingCanvas(!this.drawerOpen);
         } else {
             this.activeRailTab = tab;
+            this.lastNonSearchTab = tab;
             setDrawerOpenPreservingCanvas(true);
             if (tab.paletteCategory != null) {
                 palette.setSelectedCategory(tab.paletteCategory);
@@ -2628,25 +2725,6 @@ public final class BlockEditorController {
                 setStatus("未找到已保存脚本", 0xFFFACC15);
                 loadListOpen = false;
             }
-        } else if ("pkg".equals(id)) {
-            if (!canPackageSelection()) {
-                setStatus("请先选择一条指令或线程", 0xFFFACC15);
-                return;
-            }
-            Rect pkgRect = findMenuButtonRect("pkg");
-            String suggested = selectedBlock != null
-                    ? "custom_" + selectedBlock.getOp().name().toLowerCase(Locale.ROOT)
-                    : "custom_" + selectedThread.getId();
-            clearLiveEditTarget();
-            inlineEditShape = ParamSlot.SlotShape.RECT;
-            inlineEditor.begin(pkgRect, suggested, false, new InlineTextEditor.CommitCallback() {
-                @Override
-                public void onCommit(String newValue) {
-                    packageSelectionAsCustomBlock(newValue);
-                }
-            });
-        } else if ("export".equals(id)) {
-            exportCurrentScript();
         } else if ("undo".equals(id)) {
             performUndo();
         } else if ("redo".equals(id)) {
@@ -2813,7 +2891,7 @@ public final class BlockEditorController {
                 menuScrollOffset = Math.max(0, Math.min(240, menuScrollOffset + delta));
                 return true;
             }
-            int listTop = DRAWER_HEADER_HEIGHT + 4;
+            int listTop = activeRailTab == RailTab.SEARCH ? (DRAWER_HEADER_HEIGHT + 34) : (DRAWER_HEADER_HEIGHT + 4);
             int visibleH = Math.max(1, getPaletteListBottom() - listTop);
             int delta = scrollY > 0 ? -PALETTE_SCROLL_STEP : PALETTE_SCROLL_STEP;
             palette.scrollByContentHeight(delta, visibleH, totalPaletteContentHeight);
@@ -2875,7 +2953,12 @@ public final class BlockEditorController {
                     return true;
                 }
                 if (keyCode == UiKeyCodes.KEY_ENTER || keyCode == UiKeyCodes.KEY_KP_ENTER) {
-                    if (suggestUserNavigated || containsNonAscii(inlineEditor.getText())) {
+                    if (activeSuggestCategory == GameIdCategory.COMMAND) {
+                        if (suggestUserNavigated) {
+                            commitSuggestionAt(activeSuggestHighlight);
+                            return true;
+                        }
+                    } else if (suggestUserNavigated || containsNonAscii(inlineEditor.getText())) {
                         commitSuggestionAt(activeSuggestHighlight);
                         return true;
                     }
@@ -2899,7 +2982,51 @@ public final class BlockEditorController {
             playSound(UiSoundEvent.BUTTON_CLICK);
             return true;
         }
+        if (activeRailTab == RailTab.SEARCH && drawerOpen && searchInputFocused) {
+            boolean ctrlSearch = (modifiers & UiKeyCodes.MOD_CONTROL) != 0;
+            if (keyCode == UiKeyCodes.KEY_BACKSPACE) {
+                if (!searchQuery.isEmpty()) {
+                    searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
+                    refreshSearchResults();
+                }
+                return true;
+            }
+            if (keyCode == UiKeyCodes.KEY_ESCAPE) {
+                if (!searchQuery.isEmpty()) {
+                    searchQuery = "";
+                    refreshSearchResults();
+                } else {
+                    searchInputFocused = false;
+                    selectRailTab(lastNonSearchTab != null ? lastNonSearchTab : RailTab.FLOW);
+                }
+                playSound(UiSoundEvent.BUTTON_CLICK);
+                return true;
+            }
+            if (ctrlSearch && keyCode == UiKeyCodes.KEY_F) {
+                return true;
+            }
+            if (ctrlSearch && keyCode == UiKeyCodes.KEY_S) {
+                saveCurrentScript(true);
+                return true;
+            }
+            if (keyCode == UiKeyCodes.KEY_ENTER || keyCode == UiKeyCodes.KEY_KP_ENTER) {
+                searchInputFocused = false;
+                return true;
+            }
+            return true;
+        }
         boolean ctrl = (modifiers & UiKeyCodes.MOD_CONTROL) != 0;
+        if (ctrl && keyCode == UiKeyCodes.KEY_F) {
+            if (activeRailTab != RailTab.SEARCH) {
+                lastNonSearchTab = activeRailTab;
+            }
+            activeRailTab = RailTab.SEARCH;
+            setDrawerOpenPreservingCanvas(true);
+            searchInputFocused = true;
+            refreshSearchResults();
+            playSound(UiSoundEvent.BUTTON_CLICK);
+            return true;
+        }
         if (ctrl && keyCode == UiKeyCodes.KEY_Z) {
             performUndo();
             return true;
@@ -2913,7 +3040,7 @@ public final class BlockEditorController {
             return true;
         }
         if (ctrl && keyCode == UiKeyCodes.KEY_S) {
-            saveCurrentScript(false);
+            saveCurrentScript(true);
             return true;
         }
         if (keyCode == UiKeyCodes.KEY_DELETE || keyCode == UiKeyCodes.KEY_BACKSPACE) {
@@ -2982,6 +3109,13 @@ public final class BlockEditorController {
             }
             return handled;
         }
+        if (activeRailTab == RailTab.SEARCH && drawerOpen && searchInputFocused) {
+            if (ch >= 32 && ch != 127) {
+                searchQuery = searchQuery + ch;
+                refreshSearchResults();
+                return true;
+            }
+        }
         return false;
     }
 
@@ -2998,114 +3132,6 @@ public final class BlockEditorController {
         }
         viewport.fitBounds(bounds.x, bounds.y, bounds.right(), bounds.bottom(), canvasW, screenHeight);
         setStatus("适应画面", 0xFF38BDF8);
-    }
-
-    public CustomBlockDef packageSelectionAsCustomBlock(String rawName) {
-        if (rawName == null || rawName.trim().isEmpty()) {
-            playSound(UiSoundEvent.ERROR_BEEP);
-            setStatus("自定义指令名称不能为空", 0xFFF87171);
-            return null;
-        }
-        String customName = rawName.trim().replace(' ', '_');
-        List<BlockNode> packagedBody = new ArrayList<BlockNode>();
-
-        if (selectedBlock != null && selectedParentList != null
-                && selectedIndexInParent >= 0 && selectedIndexInParent < selectedParentList.size()) {
-            undoRedo.pushSnapshot(document);
-            packagedBody.add(selectedBlock.toBlockNode());
-            EditorBlock call = new EditorBlock(null, BlockOp.CALL_CUSTOM);
-            call.setCustomBlockName(customName);
-            selectedParentList.set(selectedIndexInParent, call);
-            selectedBlock = call;
-        } else if (selectedThread != null && !selectedThread.getBody().isEmpty()) {
-            undoRedo.pushSnapshot(document);
-            for (EditorBlock b : selectedThread.getBody()) {
-                packagedBody.add(b.toBlockNode());
-            }
-            selectedThread.getBody().clear();
-            EditorBlock call = new EditorBlock(null, BlockOp.CALL_CUSTOM);
-            call.setCustomBlockName(customName);
-            selectedThread.getBody().add(call);
-            selectedBlock = call;
-            selectedParentList = selectedThread.getBody();
-            selectedIndexInParent = 0;
-        } else {
-            playSound(UiSoundEvent.ERROR_BEEP);
-            setStatus("请先选择一条指令或非空线程", 0xFFFACC15);
-            return null;
-        }
-
-        CustomBlockDef def = CustomBlockPackager.packageBlocks(
-                customName,
-                Collections.<CustomBlockParam>emptyList(),
-                packagedBody
-        );
-
-        List<CustomBlockDef> docCustoms = document.getCustomBlocks();
-        for (int i = docCustoms.size() - 1; i >= 0; i--) {
-            if (customName.equals(docCustoms.get(i).getName())) {
-                docCustoms.remove(i);
-            }
-        }
-        docCustoms.add(def);
-
-        // Also place/update its purple definition hat on the canvas for direct editing
-        EditorCustomDef existingEd = document.findCustomDef(customName);
-        if (existingEd != null) {
-            existingEd.getBody().clear();
-            existingEd.getBody().addAll(EditorBlock.fromBlockNodeList(packagedBody));
-        } else {
-            double px = selectedThread != null ? selectedThread.getX() + 260.0 : 280.0;
-            double py = selectedThread != null ? selectedThread.getY() : 160.0;
-            EditorCustomDef newEd = EditorCustomDef.fromCustomBlockDef(def, px, py);
-            document.getCustomDefs().add(newEd);
-        }
-
-        if (host != null) {
-            try {
-                host.saveCustomBlock(def);
-            } catch (Exception e) {
-                playSound(UiSoundEvent.ERROR_BEEP);
-                setStatus("自定义指令保存失败: " + e.getMessage(), 0xFFF87171);
-                return def;
-            }
-        }
-        refreshCustomPalette();
-        revalidateDocument();
-        playSound(UiSoundEvent.CREATE_ITEM);
-        setStatus("已封装: " + customName, 0xFF4ADE80);
-        return def;
-    }
-
-    public ScriptIr exportCurrentScript() {
-        ScriptIr raw = document.toScriptIr();
-        ScriptIr inlined = CustomBlockPackager.inlineDependencies(raw, new Function<String, CustomBlockDef>() {
-            @Override
-            public CustomBlockDef apply(String name) {
-                if (host == null) {
-                    return null;
-                }
-                try {
-                    return host.loadCustomBlock(name);
-                } catch (Exception ignored) {
-                    return null;
-                }
-            }
-        });
-        if (host != null) {
-            try {
-                String base = (currentFileName == null || currentFileName.trim().isEmpty())
-                        ? inlined.getScriptName()
-                        : currentFileName.replace(".json", "");
-                String exportFile = base + ".exported.json";
-                host.exportScript(exportFile, inlined);
-                setStatus("已导出 " + exportFile, 0xFF4ADE80);
-            } catch (Exception e) {
-                playSound(UiSoundEvent.ERROR_BEEP);
-                setStatus("导出失败: " + e.getMessage(), 0xFFF87171);
-            }
-        }
-        return inlined;
     }
 
     public void applyQuickReplace(
@@ -3207,17 +3233,6 @@ public final class BlockEditorController {
 
     private Map<String, CustomBlockDef> buildCustomDefLookup() {
         Map<String, CustomBlockDef> map = new java.util.LinkedHashMap<String, CustomBlockDef>();
-        if (host != null) {
-            for (String libName : host.listCustomBlocks()) {
-                try {
-                    CustomBlockDef libDef = host.loadCustomBlock(libName);
-                    if (libDef != null) {
-                        map.put(libDef.getName(), libDef);
-                    }
-                } catch (Exception ignored) {
-                }
-            }
-        }
         if (document != null) {
             for (CustomBlockDef def : document.getCustomBlocks()) {
                 map.put(def.getName(), def);
@@ -4405,15 +4420,9 @@ public final class BlockEditorController {
         }
     }
 
-    private boolean canPackageSelection() {
-        return (selectedBlock != null && selectedParentList != null)
-                || (selectedThread != null && !selectedThread.getBody().isEmpty());
-    }
-
     private boolean isButtonEnabled(String id) {
         if ("undo".equals(id)) return undoRedo.canUndo();
         if ("redo".equals(id)) return undoRedo.canRedo();
-        if ("pkg".equals(id)) return canPackageSelection();
         return true;
     }
 
@@ -5072,15 +5081,6 @@ public final class BlockEditorController {
         }
     }
 
-    private Rect findMenuButtonRect(String id) {
-        for (DrawerButton btn : menuButtons) {
-            if (id.equals(btn.id)) {
-                return btn.bounds;
-            }
-        }
-        return new Rect(RAIL_WIDTH + 10, 40, DRAWER_WIDTH - 20, 20);
-    }
-
     private void rebuildChromeHitboxes(IRenderContext rc) {
         // 1. Icon Rail buttons
         railButtons.clear();
@@ -5144,11 +5144,6 @@ public final class BlockEditorController {
                 y += 3;
             }
 
-            menuButtons.add(new DrawerButton("pkg", "封装自定义指令", new Rect(x, y, w, btnH), 0xFF7C3AED, true));
-            y += btnH + gap;
-            menuButtons.add(new DrawerButton("export", "导出内联脚本", new Rect(x, y, w, btnH), 0xFF0E7490, true));
-            y += btnH + gap;
-
             int halfW = (w - 4) / 2;
             menuButtons.add(new DrawerButton("undo", "撤销", new Rect(x, y, halfW, btnH), 0xFF2B313C, true));
             menuButtons.add(new DrawerButton("redo", "重做", new Rect(x + halfW + 4, y, halfW, btnH), 0xFF2B313C, true));
@@ -5159,8 +5154,18 @@ public final class BlockEditorController {
 
             menuButtons.add(new DrawerButton("exit", "退出编辑器", new Rect(x, y, w, btnH), 0xFF334155, true));
         } else {
-            List<ToolboxPalette.PaletteEntry> entries = palette.getEntriesForSelectedCategory();
-            int listTop = DRAWER_HEADER_HEIGHT + 6;
+            boolean isSearch = (activeRailTab == RailTab.SEARCH);
+            List<ToolboxPalette.PaletteEntry> entries = isSearch
+                    ? cachedSearchEntries
+                    : palette.getEntriesForSelectedCategory();
+            if (isSearch) {
+                searchInputRect = new Rect(RAIL_WIDTH + 8, DRAWER_HEADER_HEIGHT + 6, DRAWER_WIDTH - 17, 20);
+                searchClearRect = new Rect(searchInputRect.right() - 16, searchInputRect.y + 2, 14, 16);
+            } else {
+                searchInputRect = new Rect(0, 0, 0, 0);
+                searchClearRect = new Rect(0, 0, 0, 0);
+            }
+            int listTop = isSearch ? (DRAWER_HEADER_HEIGHT + 34) : (DRAWER_HEADER_HEIGHT + 6);
             varManageButtons.clear();
             int baseMaxInnerW = DRAWER_WIDTH - 16;
             int curOffset = 0;
@@ -5466,12 +5471,6 @@ public final class BlockEditorController {
             } else {
                 renameVarInBlocks(ed.getBody(), targetVar, newName);
             }
-            if (host != null) {
-                try {
-                    host.saveCustomBlock(ed.toCustomBlockDef());
-                } catch (Exception ignored) {
-                }
-            }
         }
         List<CustomBlockDef> customs = document.getCustomBlocks();
         for (int i = 0; i < customs.size(); i++) {
@@ -5489,14 +5488,16 @@ public final class BlockEditorController {
             for (EditorBlock eb : editableBody) {
                 updatedBody.add(eb.toBlockNode());
             }
-            CustomBlockDef updated = new CustomBlockDef(def.getName(), def.getParams(), updatedBody);
+            CustomBlockDef updated = new CustomBlockDef(
+                    def.getName(),
+                    def.getParams(),
+                    def.getSignatureParts(),
+                    updatedBody,
+                    def.getCanvasX(),
+                    def.getCanvasY(),
+                    def.hasCanvasPos()
+            );
             customs.set(i, updated);
-            if (host != null) {
-                try {
-                    host.saveCustomBlock(updated);
-                } catch (Exception ignored) {
-                }
-            }
         }
     }
 
@@ -5972,6 +5973,7 @@ public final class BlockEditorController {
     private void clearSuggestPopup() {
         activeSuggestCategory = GameIdCategory.NONE;
         activeSuggestions = Collections.emptyList();
+        activeCommandAssist = CommandAssistResult.EMPTY;
         activeSuggestScroll = 0;
         activeSuggestHighlight = 0;
         suggestUserNavigated = false;
@@ -5982,11 +5984,51 @@ public final class BlockEditorController {
         suggestScrollbarThumbRect = new Rect(0, 0, 0, 0);
     }
 
+    public CommandAssistResult getActiveCommandAssist() {
+        return activeCommandAssist;
+    }
+
+    public String getSearchQuery() {
+        return searchQuery;
+    }
+
+    public boolean isSearchInputFocused() {
+        return searchInputFocused;
+    }
+
+    public Rect getSearchInputRect() {
+        return searchInputRect;
+    }
+
+    public int getSearchResultCount() {
+        return cachedSearchEntries.size();
+    }
+
+    private void refreshSearchResults() {
+        cachedSearchEntries = palette.searchEntries(searchQuery);
+        palette.scrollByContentHeight(-palette.getScrollOffset(), 1, 1000);
+    }
+
     private void refreshSuggestions() {
         if (host == null || !inlineEditor.isActive() || activeSuggestCategory == GameIdCategory.NONE) {
             activeSuggestions = Collections.emptyList();
+            activeCommandAssist = CommandAssistResult.EMPTY;
             return;
         }
+        if (activeSuggestCategory == GameIdCategory.COMMAND) {
+            CommandAssistResult res = host.inspectCommand(inlineEditor.getText(), inlineEditor.getCursor());
+            activeCommandAssist = res == null ? CommandAssistResult.EMPTY : res;
+            List<GameIdSuggestion> mapped = new ArrayList<GameIdSuggestion>(activeCommandAssist.suggestions.size());
+            for (CommandAssistResult.Suggestion cs : activeCommandAssist.suggestions) {
+                mapped.add(new GameIdSuggestion(cs.text, cs.tooltip.isEmpty() ? cs.text : cs.tooltip, ""));
+            }
+            activeSuggestions = mapped;
+            activeSuggestScroll = 0;
+            activeSuggestHighlight = 0;
+            suggestUserNavigated = false;
+            return;
+        }
+        activeCommandAssist = CommandAssistResult.EMPTY;
         List<GameIdSuggestion> results = host.suggestGameIds(activeSuggestCategory, inlineEditor.getText(), SUGGEST_MAX_RESULTS);
         activeSuggestions = results == null ? Collections.<GameIdSuggestion>emptyList() : results;
         activeSuggestScroll = 0;
@@ -5998,12 +6040,63 @@ public final class BlockEditorController {
         if (index < 0 || index >= activeSuggestions.size()) {
             return;
         }
+        if (activeSuggestCategory == GameIdCategory.COMMAND) {
+            if (index < activeCommandAssist.suggestions.size()) {
+                CommandAssistResult.Suggestion cs = activeCommandAssist.suggestions.get(index);
+                inlineEditor.replaceRange(cs.replaceStart, cs.replaceEnd, cs.text);
+                if (liveEditTargetExpr != null && liveEditTargetExpr.getOp() == ExprOp.CONST_STRING) {
+                    liveEditTargetExpr.setStringValue(inlineEditor.getText());
+                }
+                refreshSuggestions();
+                playSound(UiSoundEvent.BUTTON_CLICK);
+            }
+            return;
+        }
         GameIdSuggestion chosen = activeSuggestions.get(index);
         clearSuggestPopup();
         inlineEditor.replaceAllText(chosen.id);
         inlineEditor.tryCommit();
         clearLiveEditTarget();
         playSound(UiSoundEvent.BUTTON_CLICK);
+    }
+
+    private void renderCommandAssistBar(IRenderContext rc) {
+        boolean hasErr = activeCommandAssist.hasError();
+        String msg = hasErr ? activeCommandAssist.errorMessage : activeCommandAssist.usageHint;
+        if (msg == null || msg.isEmpty()) {
+            return;
+        }
+        Rect anchor = inlineEditor.getScreenBounds();
+        if (anchor == null) {
+            return;
+        }
+        int barH = 16;
+        int padX = 6;
+        int barW = Math.min(screenWidth - 16, Math.max(80, rc.measureTextWidth(msg) + padX * 2));
+        int bx = anchor.x;
+        if (bx + barW > screenWidth - 6) {
+            bx = Math.max(6, screenWidth - barW - 6);
+        }
+        int by;
+        if (isSuggestPopupOpen() && suggestMenuRect.h > 0) {
+            by = suggestMenuRect.bottom() + 2;
+            if (by + barH > screenHeight - 4) {
+                by = Math.max(4, anchor.y - barH - 2);
+            }
+        } else {
+            by = anchor.bottom() + 2;
+            if (by + barH > screenHeight - 4) {
+                by = Math.max(4, anchor.y - barH - 2);
+            }
+        }
+        int bg = hasErr ? 0xEE7F1D1D : 0xEE0F172A;
+        int border = hasErr ? 0xFFEF4444 : 0xFF38BDF8;
+        int fg = hasErr ? 0xFFFCA5A5 : 0xFFBAE6FD;
+        rc.nextLayer();
+        rc.fillRect(bx, by, barW, barH, bg);
+        rc.nextLayer();
+        rc.drawBorder(bx, by, barW, barH, border, 1);
+        rc.drawText(msg, bx + padX, BlockShapeRenderer.centerTextY(by, barH, rc), fg, false);
     }
 
     private static boolean containsNonAscii(String s) {
@@ -6044,7 +6137,14 @@ public final class BlockEditorController {
             if (activeSuggestCategory == GameIdCategory.ALL && !s.categoryTag.isEmpty()) {
                 rowW += rc.measureTextWidth("[" + s.categoryTag + "] ");
             }
-            rowW += rc.measureTextWidth(s.displayName) + 6 + rc.measureTextWidth(s.id) + 8;
+            if (activeSuggestCategory == GameIdCategory.COMMAND) {
+                rowW += rc.measureTextWidth(s.id) + 8;
+                if (!s.displayName.isEmpty() && !s.displayName.equals(s.id)) {
+                    rowW += 6 + rc.measureTextWidth(s.displayName);
+                }
+            } else {
+                rowW += rc.measureTextWidth(s.displayName) + 6 + rc.measureTextWidth(s.id) + 8;
+            }
             maxRowW = Math.max(maxRowW, rowW);
         }
         int anchorLogicalW = (int) Math.ceil(anchor.w / activeSuggestScale);
@@ -6133,9 +6233,18 @@ public final class BlockEditorController {
                 rc.drawText(tag, cx, ty, 0xFF38BDF8, false);
                 cx += rc.measureTextWidth(tag);
             }
+        // 1. Popup row text rendering polish for command mode (no duplicate "cmd  cmd")
+        if (activeSuggestCategory == GameIdCategory.COMMAND) {
+            rc.drawText(s.id, cx, ty, highlighted ? 0xFFFFFFFF : 0xFFF8FAFC, false);
+            if (!s.displayName.isEmpty() && !s.displayName.equals(s.id)) {
+                cx += rc.measureTextWidth(s.id) + 6;
+                rc.drawText(s.displayName, cx, ty, highlighted ? 0xFFBAE6FD : 0xFF94A3B8, false);
+            }
+        } else {
             rc.drawText(s.displayName, cx, ty, highlighted ? 0xFFFFFFFF : 0xFFF8FAFC, false);
             cx += rc.measureTextWidth(s.displayName) + 6;
             rc.drawText(s.id, cx, ty, highlighted ? 0xFFBAE6FD : 0xFF94A3B8, false);
+        }
         }
 
         if (hasScroll) {

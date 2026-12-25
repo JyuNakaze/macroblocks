@@ -22,12 +22,6 @@ public enum ExprOp {
     DIV,
     MOD,
     POW,
-    NEG,
-    ABS,
-    FLOOR,
-    CEIL,
-    ROUND,
-    SQRT,
     MIN,
     MAX,
     RANDOM_RANGE,
@@ -35,17 +29,8 @@ public enum ExprOp {
 
     // String
     CONCAT,
-    STR_LENGTH,
 
     // Vector3
-    VEC3_X,
-    VEC3_Y,
-    VEC3_Z,
-    VEC3_ADD,
-    VEC3_SUB,
-    VEC3_SCALE,
-    VEC3_LENGTH,
-    VEC3_DISTANCE,
     VEC3_UNARY,
     VEC3_BINARY,
 
@@ -61,18 +46,8 @@ public enum ExprOp {
     XOR,
     NOT,
 
-    // Legacy Player & World queries (retained for backward compatibility)
-    GET_PLAYER_POS,
-    GET_PLAYER_YAW,
-    GET_PLAYER_PITCH,
-    GET_PLAYER_HEALTH,
-    GET_PLAYER_HUNGER,
-    FIND_HOTBAR_SLOT,
-    FIND_INVENTORY_SLOT,
-    GET_TARGETED_BLOCK,
+    // Input query
     IS_KEY_DOWN,
-    IS_GUI_OPEN,
-    IS_WINDOW_FOCUSED,
 
     // Aggregated Information queries
     INFO_PLAYER,

@@ -1,7 +1,6 @@
 package com.macroblocks.client.ui;
 
 import com.macroblocks.client.runtime.MacroBlocksRuntime;
-import com.macroblocks.core.ir.CustomBlockDef;
 import com.macroblocks.core.ir.ScriptIr;
 import com.macroblocks.core.validation.PreflightReport;
 import com.macroblocks.uicore.editor.BlockEditorController;
@@ -43,9 +42,10 @@ public final class MacroEditorScreen extends Screen {
 
             @Override
             public void saveScript(String fileName, ScriptIr script, boolean activate) throws Exception {
-                runtime.getRepository().saveScript(fileName, script);
                 if (activate) {
-                    runtime.requestLoadScript(fileName, true);
+                    runtime.saveAndActivateFromEditor(fileName, script);
+                } else {
+                    runtime.getRepository().saveScript(fileName, script);
                 }
             }
 
@@ -62,29 +62,9 @@ public final class MacroEditorScreen extends Screen {
             @Override
             public void closeEditor() {
                 Minecraft client = Minecraft.getInstance();
-                if (client != null) {
+                if (client != null && client.screen == MacroEditorScreen.this) {
                     client.setScreen(null);
                 }
-            }
-
-            @Override
-            public List<String> listCustomBlocks() {
-                return runtime.getRepository().listCustomBlockNames();
-            }
-
-            @Override
-            public CustomBlockDef loadCustomBlock(String name) throws Exception {
-                return runtime.getRepository().loadCustomBlock(name);
-            }
-
-            @Override
-            public void saveCustomBlock(CustomBlockDef def) throws Exception {
-                runtime.getRepository().saveCustomBlock(def);
-            }
-
-            @Override
-            public void exportScript(String fileName, ScriptIr inlinedScript) throws Exception {
-                runtime.getRepository().exportScript(fileName, inlinedScript);
             }
 
             @Override
@@ -144,6 +124,11 @@ public final class MacroEditorScreen extends Screen {
             @Override
             public List<GameIdSuggestion> suggestGameIds(GameIdCategory category, String query, int limit) {
                 return GameIdRegistryIndex.suggest(category, query, limit);
+            }
+
+            @Override
+            public com.macroblocks.uicore.editor.CommandAssistResult inspectCommand(String rawCommand, int cursorPos) {
+                return CommandAssistService.inspect(rawCommand, cursorPos);
             }
         });
     }

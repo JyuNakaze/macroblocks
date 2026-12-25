@@ -1213,6 +1213,11 @@ public final class FabricMcBridge implements IMcBridge {
         gameMode.handleInventoryMouseClick(player.containerMenu.containerId, slot.index, 0, ClickType.QUICK_MOVE, player);
     }
 
+    @Override
+    public String validateCommandSyntax(String rawCommand) {
+        return com.macroblocks.client.ui.CommandAssistService.validateSyntax(rawCommand);
+    }
+
     private static Slot resolveMenuSlot(LocalPlayer player, String region, int slotIndex) {
         if (slotIndex < 0 || player == null || player.containerMenu == null) {
             return null;

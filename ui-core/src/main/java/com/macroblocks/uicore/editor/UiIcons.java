@@ -16,6 +16,22 @@ public final class UiIcons {
         rc.fillRect(x + 2, y + 11, 12, 2, color);
     }
 
+    public static void drawSearch(IRenderContext rc, int x, int y, int color) {
+        // Crisp 16x16 magnifying glass
+        rc.fillRect(x + 4, y + 2, 5, 1, color);
+        rc.fillRect(x + 3, y + 3, 1, 1, color);
+        rc.fillRect(x + 9, y + 3, 1, 1, color);
+        rc.fillRect(x + 2, y + 4, 1, 5, color);
+        rc.fillRect(x + 10, y + 4, 1, 5, color);
+        rc.fillRect(x + 3, y + 9, 1, 1, color);
+        rc.fillRect(x + 9, y + 9, 1, 1, color);
+        rc.fillRect(x + 4, y + 10, 5, 1, color);
+        // Diagonal handle
+        rc.fillRect(x + 9, y + 10, 2, 2, color);
+        rc.fillRect(x + 10, y + 11, 2, 2, color);
+        rc.fillRect(x + 12, y + 12, 2, 2, color);
+    }
+
     public static void drawFlow(IRenderContext rc, int x, int y, int color) {
         // Branching flow control icon (Vizzy style)
         rc.fillRect(x + 2, y + 2, 9, 3, color);

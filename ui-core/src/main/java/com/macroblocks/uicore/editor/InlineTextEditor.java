@@ -82,6 +82,21 @@ public final class InlineTextEditor {
         revalidate();
     }
 
+    public void replaceRange(int start, int end, String replacement) {
+        if (!active) {
+            return;
+        }
+        int len = buffer.length();
+        int s = Math.max(0, Math.min(len, start));
+        int e = Math.max(s, Math.min(len, end));
+        String rep = replacement == null ? "" : replacement;
+        buffer.replace(s, e, rep);
+        this.cursor = s + rep.length();
+        this.selectAllPending = false;
+        this.lastActivityMs = System.currentTimeMillis();
+        revalidate();
+    }
+
     public boolean isCaretVisible() {
         if (!active) {
             return false;

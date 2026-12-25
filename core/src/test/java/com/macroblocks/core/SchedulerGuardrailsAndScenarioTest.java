@@ -42,7 +42,7 @@ public class SchedulerGuardrailsAndScenarioTest {
                 + "            {\n"
                 + "              \"id\": \"if_never\",\n"
                 + "              \"op\": \"IF\",\n"
-                + "              \"condition\": { \"op\": \"LT\", \"left\": { \"op\": \"GET_PLAYER_HUNGER\" }, \"right\": 5 },\n"
+                + "              \"condition\": { \"op\": \"LT\", \"left\": { \"op\": \"INFO_PLAYER\", \"prop\": \"HUNGER\" }, \"right\": 5 },\n"
                 + "              \"do\": [ { \"id\": \"c1\", \"op\": \"CHANGE_VAR\", \"name\": \"other_count\", \"value\": 1 } ]\n"
                 + "            }\n"
                 + "          ]\n"
@@ -129,7 +129,6 @@ public class SchedulerGuardrailsAndScenarioTest {
                 + "        {\n"
                 + "          \"id\": \"w1\",\n"
                 + "          \"op\": \"WHILE\",\n"
-                + "          \"autoYield\": false,\n"
                 + "          \"condition\": true,\n"
                 + "          \"do\": [ { \"id\": \"c1\", \"op\": \"CHANGE_VAR\", \"name\": \"iters\", \"value\": 1 } ]\n"
                 + "        }\n"
@@ -182,8 +181,8 @@ public class SchedulerGuardrailsAndScenarioTest {
                 + "      \"id\": \"t_scan\",\n"
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 5 },\n"
                 + "      \"body\": [\n"
-                + "        { \"id\": \"s1\", \"op\": \"SET_VAR\", \"name\": \"slot\", \"value\": { \"op\": \"FIND_INVENTORY_SLOT\", \"itemId\": \"minecraft:diamond\" } },\n"
-                + "        { \"id\": \"s2\", \"op\": \"SET_VAR\", \"name\": \"blk\", \"value\": { \"op\": \"GET_TARGETED_BLOCK\", \"maxDistance\": 4.5 } }\n"
+                + "        { \"id\": \"s1\", \"op\": \"SET_VAR\", \"name\": \"slot\", \"value\": { \"op\": \"INFO_ITEM\", \"itemId\": \"minecraft:diamond\", \"prop\": \"INV_SLOT\" } },\n"
+                + "        { \"id\": \"s2\", \"op\": \"SET_VAR\", \"name\": \"blk\", \"value\": { \"op\": \"INFO_TARGET\", \"prop\": \"BLOCK_ID\", \"maxDistance\": 4.5 } }\n"
                 + "      ]\n"
                 + "    }\n"
                 + "  ]\n"
@@ -212,14 +211,14 @@ public class SchedulerGuardrailsAndScenarioTest {
         bridge.setPlayerHunger(20);
         ScriptScheduler scheduler = new ScriptScheduler(
                 bridge,
-                ExecutionConfig.builder().itemPollIntervalTicks(1).build(),
+                ExecutionConfig.defaults(),
                 LifecycleConfig.defaults(),
                 () -> 0L
         );
         scheduler.loadScript(IrParser.parse(JsonAndIrParserTest.AUTO_WALK_AND_EAT_JSON));
 
         // Start walking via hotkey G
-        scheduler.onHotkeyPressed("key.keyboard.g");
+        scheduler.onHotkeyPressed("key.keyboard.g", "G");
         for (int t = 0; t < 5; t++) {
             scheduler.tick();
             bridge.recordTickSnapshot();
@@ -228,20 +227,16 @@ public class SchedulerGuardrailsAndScenarioTest {
             assertFalse(bridge.isVirtualKeyDown(LogicalKey.USE));
         }
 
-        // Hunger drops below 14, but cooked_beef is not yet in hotbar -> WAITING_ITEM
+        // Hunger drops below 14, but cooked_beef is not yet in inventory -> still waiting to eat
         bridge.setPlayerHunger(10);
         scheduler.tick();
-        assertEquals(ThreadState.WAITING_ITEM, scheduler.getThreadSnapshots().stream()
-                .filter(s -> "thread_eat".equals(s.getThreadDefId()))
-                .findFirst()
-                .orElseThrow(AssertionError::new)
-                .getState());
+        assertFalse(bridge.isVirtualKeyDown(LogicalKey.USE));
+        assertTrue(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
 
-        // Beef appears in hotbar slot 3 -> selects slot 3 and holds USE for 36 ticks
+        // Beef appears in hotbar slot 3 -> selects slot 0 after move and holds USE for 36 ticks
         bridge.setHotbarItem(3, "minecraft:cooked_beef");
         scheduler.tick();
-        scheduler.tick();
-        assertEquals(3, bridge.getSelectedHotbarSlot());
+        assertEquals(0, bridge.getSelectedHotbarSlot());
         assertTrue(bridge.isVirtualKeyDown(LogicalKey.USE));
         assertTrue(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
 
@@ -255,7 +250,7 @@ public class SchedulerGuardrailsAndScenarioTest {
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.USE));
 
         // Toggle walk off via hotkey G
-        scheduler.onHotkeyPressed("key.keyboard.g");
+        scheduler.onHotkeyPressed("key.keyboard.g", "G");
         scheduler.tick();
         assertFalse(bridge.isVirtualKeyDown(LogicalKey.FORWARD));
     }

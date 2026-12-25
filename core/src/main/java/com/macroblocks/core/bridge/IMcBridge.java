@@ -186,6 +186,10 @@ public interface IMcBridge {
     default void setCameraPerspective(String perspective) {
     }
 
+    default String validateCommandSyntax(String rawCommand) {
+        return null;
+    }
+
     default void sendRawKeyCombo(String combo, String mode) {
     }
 

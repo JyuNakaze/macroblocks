@@ -11,7 +11,8 @@ public final class ValidationIssue {
     public enum IssueKind {
         UNKNOWN_ITEM_ID,
         UNKNOWN_BLOCK_ID,
-        UNKNOWN_CUSTOM_BLOCK
+        UNKNOWN_CUSTOM_BLOCK,
+        INVALID_COMMAND_SYNTAX
     }
 
     private final IssueKind kind;

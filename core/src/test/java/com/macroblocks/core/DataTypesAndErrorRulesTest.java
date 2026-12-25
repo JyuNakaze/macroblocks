@@ -43,8 +43,8 @@ public class DataTypesAndErrorRulesTest {
                 + "      \"body\": [\n"
                 + "        { \"id\": \"b1\", \"op\": \"SET_VAR\", \"name\": \"num\", \"value\": { \"op\": \"DIV\", \"left\": 10, \"right\": 0 } },\n"
                 + "        { \"id\": \"b2\", \"op\": \"SET_VAR\", \"name\": \"flag\", \"value\": { \"op\": \"EQ\", \"left\": { \"op\": \"MOD\", \"left\": 7, \"right\": 0 }, \"right\": 0 } },\n"
-                + "        { \"id\": \"b3\", \"op\": \"SET_VAR\", \"name\": \"txt\", \"value\": { \"op\": \"CONCAT\", \"left\": \"pos=\", \"right\": { \"op\": \"VEC3_Y\", \"value\": { \"op\": \"GET_VAR\", \"name\": \"vec\" } } } },\n"
-                + "        { \"id\": \"b4\", \"op\": \"SET_VAR\", \"name\": \"vec\", \"value\": { \"op\": \"VEC3_ADD\", \"left\": { \"op\": \"GET_VAR\", \"name\": \"vec\" }, \"right\": { \"op\": \"CONST_VEC3\", \"x\": 3, \"y\": 4, \"z\": 5 } } },\n"
+                + "        { \"id\": \"b3\", \"op\": \"SET_VAR\", \"name\": \"txt\", \"value\": { \"op\": \"CONCAT\", \"left\": \"pos=\", \"right\": { \"op\": \"VEC3_UNARY\", \"prop\": \"Y\", \"left\": { \"op\": \"GET_VAR\", \"name\": \"vec\" } } } },\n"
+                + "        { \"id\": \"b4\", \"op\": \"SET_VAR\", \"name\": \"vec\", \"value\": { \"op\": \"ADD\", \"left\": { \"op\": \"GET_VAR\", \"name\": \"vec\" }, \"right\": { \"op\": \"CONST_VEC3\", \"x\": 3, \"y\": 4, \"z\": 5 } } },\n"
                 + "        { \"id\": \"b5\", \"op\": \"LIST_APPEND\", \"name\": \"lst\", \"value\": \"ok\" }\n"
                 + "      ]\n"
                 + "    }\n"
@@ -168,7 +168,6 @@ public class DataTypesAndErrorRulesTest {
                 + "        {\n"
                 + "          \"id\": \"s1\",\n"
                 + "          \"op\": \"WHILE\",\n"
-                + "          \"autoYield\": true,\n"
                 + "          \"condition\": true,\n"
                 + "          \"do\": [\n"
                 + "            { \"id\": \"s2\", \"op\": \"CHANGE_VAR\", \"name\": \"sibling_ticks\", \"value\": 1 }\n"
@@ -221,7 +220,7 @@ public class DataTypesAndErrorRulesTest {
     }
 
     @Test
-    void selectItemEntersWaitingItemUntilItemAppearsInHotbar() {
+    void waitUntilInfoItemHotbarSlotAppearsThenSelectsSlot() {
         String json = "{\n"
                 + "  \"schemaVersion\": 1,\n"
                 + "  \"mcVersion\": \"1.21.10\",\n"
@@ -235,8 +234,9 @@ public class DataTypesAndErrorRulesTest {
                 + "      \"id\": \"t_item\",\n"
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 5 },\n"
                 + "      \"body\": [\n"
-                + "        { \"id\": \"i1\", \"op\": \"SELECT_ITEM\", \"itemId\": \"minecraft:cooked_beef\" },\n"
-                + "        { \"id\": \"i2\", \"op\": \"SET_VAR\", \"name\": \"done\", \"value\": true }\n"
+                + "        { \"id\": \"i1\", \"op\": \"WAIT_UNTIL\", \"condition\": { \"op\": \"GTE\", \"left\": { \"op\": \"INFO_ITEM\", \"itemId\": \"minecraft:cooked_beef\", \"prop\": \"HOTBAR_SLOT\" }, \"right\": 0 } },\n"
+                + "        { \"id\": \"i2\", \"op\": \"SELECT_SLOT\", \"slot\": { \"op\": \"INFO_ITEM\", \"itemId\": \"minecraft:cooked_beef\", \"prop\": \"HOTBAR_SLOT\" } },\n"
+                + "        { \"id\": \"i3\", \"op\": \"SET_VAR\", \"name\": \"done\", \"value\": true }\n"
                 + "      ]\n"
                 + "    }\n"
                 + "  ]\n"
@@ -245,7 +245,7 @@ public class DataTypesAndErrorRulesTest {
         MockMcBridge bridge = new MockMcBridge();
         ScriptScheduler scheduler = new ScriptScheduler(
                 bridge,
-                ExecutionConfig.builder().itemPollIntervalTicks(2).build(),
+                ExecutionConfig.defaults(),
                 LifecycleConfig.defaults(),
                 () -> 0L
         );
@@ -254,16 +254,10 @@ public class DataTypesAndErrorRulesTest {
         scheduler.tick();
         assertFalse(scheduler.getVariableStore().get("done").asBoolean());
         assertEquals(1, scheduler.getThreadSnapshots().size());
-        assertEquals(ThreadState.WAITING_ITEM, scheduler.getThreadSnapshots().get(0).getState());
-        assertEquals("minecraft:cooked_beef", scheduler.getThreadSnapshots().get(0).getWaitingItemId());
+        assertEquals(ThreadState.WAITING_CONDITION, scheduler.getThreadSnapshots().get(0).getState());
 
-        // Still missing on poll cooldown
-        scheduler.tick();
-        assertFalse(scheduler.getVariableStore().get("done").asBoolean());
-
-        // Put beef in hotbar slot 4 and advance past poll cooldown
+        // Put beef in hotbar slot 4 and tick
         bridge.setHotbarItem(4, "minecraft:cooked_beef");
-        scheduler.tick();
         scheduler.tick();
 
         assertEquals(4, bridge.getSelectedHotbarSlot());

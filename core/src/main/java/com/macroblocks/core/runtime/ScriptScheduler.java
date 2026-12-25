@@ -490,7 +490,6 @@ public final class ScriptScheduler {
             boolean pausedByLifecycle
     ) {
         int active = 0;
-        int waitingItem = 0;
         int error = 0;
         for (CoroutineThread t : threads) {
             ThreadState s = t.getState();
@@ -498,12 +497,9 @@ public final class ScriptScheduler {
                 error++;
             } else if (s != ThreadState.STOPPED) {
                 active++;
-                if (s == ThreadState.WAITING_ITEM) {
-                    waitingItem++;
-                }
             }
         }
-        return new TickMetrics(tickCount, gasUsed, durationNanos, hitGasLimit, hitTimeLimit, active, waitingItem, error, pausedByLifecycle);
+        return new TickMetrics(tickCount, gasUsed, durationNanos, hitGasLimit, hitTimeLimit, active, 0, error, pausedByLifecycle);
     }
 
     public InputArbitrator getInputArbitrator() {

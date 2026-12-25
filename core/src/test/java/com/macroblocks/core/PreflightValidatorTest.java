@@ -25,11 +25,11 @@ public class PreflightValidatorTest {
                 + "      \"id\": \"t1\",\n"
                 + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 5 },\n"
                 + "      \"body\": [\n"
-                + "        { \"id\": \"blk_item\", \"op\": \"SELECT_ITEM\", \"itemId\": \"minecraft:coked_bef\" },\n"
+                + "        { \"id\": \"blk_item\", \"op\": \"SET_VAR\", \"name\": \"s\", \"value\": { \"op\": \"INFO_ITEM\", \"itemId\": \"minecraft:coked_bef\", \"prop\": \"HOTBAR_SLOT\" } },\n"
                 + "        {\n"
                 + "          \"id\": \"blk_if\",\n"
                 + "          \"op\": \"IF\",\n"
-                + "          \"condition\": { \"op\": \"EQ\", \"left\": { \"op\": \"GET_TARGETED_BLOCK\", \"maxDistance\": 5 }, \"right\": { \"op\": \"CONST_STRING\", \"value\": \"minecraft:stne\" } },\n"
+                + "          \"condition\": { \"op\": \"EQ\", \"left\": { \"op\": \"INFO_TARGET\", \"prop\": \"BLOCK_ID\", \"maxDistance\": 5 }, \"right\": { \"op\": \"CONST_STRING\", \"value\": \"minecraft:stne\" } },\n"
                 + "          \"do\": [ { \"id\": \"blk_call\", \"op\": \"CALL_CUSTOM\", \"name\": \"missing_fn\" } ]\n"
                 + "        }\n"
                 + "      ]\n"
@@ -71,5 +71,39 @@ public class PreflightValidatorTest {
 
         PreflightReport report = PreflightValidator.validate(ir, bridge);
         assertTrue(report.isValid());
+    }
+
+    @Test
+    void validatesLiteralRunCommandSyntaxWithoutFlaggingDynamicOrSendChat() {
+        String json = "{\n"
+                + "  \"schemaVersion\": 1,\n"
+                + "  \"mcVersion\": \"1.21.10\",\n"
+                + "  \"scriptName\": \"cmd_syntax\",\n"
+                + "  \"variables\": [{ \"name\": \"msg\", \"type\": \"STRING\", \"initialValue\": \"hi\" }],\n"
+                + "  \"customBlocks\": [],\n"
+                + "  \"threads\": [\n"
+                + "    {\n"
+                + "      \"id\": \"t1\",\n"
+                + "      \"onStart\": { \"triggerType\": \"ON_SCRIPT_LOAD\", \"priority\": 0 },\n"
+                + "      \"body\": [\n"
+                + "        { \"id\": \"c_bad\", \"op\": \"CHAT_ACTION\", \"mode\": \"RUN_COMMAND\", \"text\": \"/givee @s diamond\" },\n"
+                + "        { \"id\": \"c_ok\", \"op\": \"CHAT_ACTION\", \"mode\": \"RUN_COMMAND\", \"text\": \"/say ok\" },\n"
+                + "        { \"id\": \"c_dyn\", \"op\": \"CHAT_ACTION\", \"mode\": \"RUN_COMMAND\", \"text\": { \"op\": \"GET_VAR\", \"name\": \"msg\" } },\n"
+                + "        { \"id\": \"c_chat\", \"op\": \"CHAT_ACTION\", \"mode\": \"SEND_CHAT\", \"text\": \"/givee not a command\" }\n"
+                + "      ]\n"
+                + "    }\n"
+                + "  ]\n"
+                + "}";
+
+        MockMcBridge bridge = new MockMcBridge();
+        bridge.setCommandSyntaxValidator(cmd -> cmd != null && cmd.startsWith("/givee") ? "未知命令" : null);
+
+        PreflightReport report = PreflightValidator.validate(IrParser.parse(json), bridge);
+        assertFalse(report.isValid());
+        assertEquals(1, report.getIssues().size());
+        ValidationIssue issue = report.getIssues().get(0);
+        assertEquals(ValidationIssue.IssueKind.INVALID_COMMAND_SYNTAX, issue.getKind());
+        assertEquals("c_bad", issue.getBlockId());
+        assertTrue(issue.getMessage().contains("未知命令"));
     }
 }

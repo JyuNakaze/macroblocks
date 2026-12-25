@@ -8,7 +8,6 @@ public enum ThreadState {
     YIELDED,
     WAITING_TICKS,
     WAITING_CONDITION,
-    WAITING_ITEM,
     HOLDING_KEY,
     STOPPED,
     ERROR

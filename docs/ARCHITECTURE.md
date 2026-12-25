@@ -35,13 +35,13 @@ MacroBlocks 是一个面向 Minecraft 的纯客户端可视化指令块自动化
 - **性能护栏**：
   - 每刻加权 **Gas 预算**（默认 `100 gas/tick`：轻量操作 `1`、快捷栏/槽位扫描 `5~10`、射线/实体交互 `10`、世界方块扫描 `50`）。
   - 基于 `System.nanoTime()` 的硬墙钟时间熔断（默认 `1.5 ms/tick`，设置中可调 `0.5 ~ 3.0 ms/tick`）。
-  - **全自动让出调度**：`for` / `repeat` 默认全速执行，`while` 仅在单轮无状态变化（如等待/轮询空转）时自动每刻让出一次；`wait until` 条件未满足时自动挂起；多刻视角转向（`ticks > 0`）自动等待完成，每刻仅生效一次的世界交互与单次点按（`hand` 使用主/副手、`block` 交互/放置/敲击、`interact entity`、`raw key` 点按、`mouse` 点击）自动让出 1 刻；`block [破坏方块]`（`BREAK`）跨刻持续挖掘直至方块破坏（急停、切世界/死亡或断线时自动调用 `stopBreakingBlock()` 中止）。独立 `yield` 与循环 `yield:ON/OFF` 开关已从 UI 移除，旧版 IR 仍向后兼容。
+  - **全自动让出调度**：`for` / `repeat` 默认全速执行，`while` 仅在单轮无状态变化（如等待/轮询空转）时自动每刻让出一次；`wait until` 条件未满足时自动挂起；多刻视角转向（`ticks > 0`）自动等待完成，每刻仅生效一次的世界交互与单次点按（`hand` 使用主/副手、`block` 交互/放置/敲击、`interact entity`、`raw key` 点按、`mouse` 点击）自动让出 1 刻；`block [破坏方块]`（`BREAK`）跨刻持续挖掘直至方块破坏（急停、切世界/死亡或断线时自动调用 `stopBreakingBlock()` 中止）。独立 `yield`、`autoYield` 字段与循环 `yield:ON/OFF` 开关已彻底移除。
 - **`for` 循环局部变量**：`for` 指令携带独立循环作用域局部变量（默认名 `i`），可从头部直接拖出引用胶囊在循环体内使用，不污染全局变量表。
 - **5 种数据类型**：`NUMBER`（`double`）、`BOOLEAN`、`STRING`、`VECTOR3`（`x, y, z`）、`LIST`（定长 FIFO，默认容量 `1024`）。
 - **错误处理规则**：
   - 除数为 `0` 或对 `0` 取模 → 返回 `0.0`。
   - 列表超出容量追加 → FIFO 淘汰索引 `0`；读取越界 → 返回默认值 + 调试警告；写入/删除越界 → 跳过 + 调试警告。
-  - 旧版 `SELECT_ITEM` / `DROP_ITEM` 未找到物品 → 线程进入 `WAITING_ITEM` 状态并周期轮询（HUD 可见）。
+  - `wait until` 条件下若目标物品未出现 → 线程保持 `WAITING_CONDITION` 状态直到条件成立。
   - 自定义指令最大递归深度为 **`64`** 帧；超限仅终止当前线程并标记错误状态。
 
 ---
@@ -114,11 +114,11 @@ MacroBlocks 是一个面向 Minecraft 的纯客户端可视化指令块自动化
   - 切换世界 / 断开连接 / 玩家死亡（默认：停止全部线程并释放虚拟输入、物理模拟、持续破坏方块与外部寻路任务）
   - 输入仲裁优先级策略（默认：`SCRIPT_FIRST`，可切回 `PLAYER_FIRST`）
 - **急停快捷键**：默认 **`F8`**，最高优先级，不可被脚本拦截或重入覆盖。
-- **版本隔离存储（Tweakeroo 风格）**：脚本与自定义指令保存在 `.minecraft/config/<modid>/<mc_version>/scripts/` 与 `custom_blocks/` 下。
+- **版本隔离存储（Tweakeroo 风格）**：脚本保存在 `.minecraft/config/<modid>/<mc_version>/scripts/` 下，自定义指令直接内嵌于脚本 JSON 中，无需外部 `custom_blocks/` 目录。
 - **外部脚本安全扫描（`SecurityScanner`）**：
-  - `CRITICAL`：`RUN_COMMAND`、`CHAT_ACTION`（`RUN_COMMAND`）
-  - `HIGH`：`SEND_CHAT`、`CHAT_ACTION`（`SEND_CHAT`）、`SESSION_ACTION`（`DISCONNECT`）、`DROP_ITEM`
-  - `MEDIUM`：`KEY_HOLD` / `KEY_PRESS` / `KEY_ACTION` 触发 `LogicalKey.DROP`
+  - `CRITICAL`：`CHAT_ACTION`（`RUN_COMMAND`）
+  - `HIGH`：`CHAT_ACTION`（`SEND_CHAT`）、`SESSION_ACTION`（`DISCONNECT`）
+  - `MEDIUM`：`KEY_HOLD` / `KEY_ACTION` 触发 `LogicalKey.DROP`
   - **不标敏**：`RAW_KEY`、`MOUSE_ACTION`、`MOUSE_MOVE`
   - 导入或首次运行含敏感指令/跨 MC 版本脚本时弹出确认警告框，确认后按 SHA-256 记录信任。
 - **外部寻路扩展架构（`IExternalPathingBridge`）**：

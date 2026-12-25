@@ -16,7 +16,6 @@ public enum BlockOp {
     BREAK,
     CONTINUE,
     STOP_THREAD,
-    YIELD,
 
     // Variables & Lists
     SET_VAR,
@@ -31,17 +30,11 @@ public enum BlockOp {
     RETURN,
     BROADCAST,
 
-    // Actions (legacy retained for backward compatibility)
+    // Actions
     KEY_HOLD,
-    KEY_PRESS,
-    SELECT_ITEM,
     SELECT_SLOT,
-    SMOOTH_LOOK,
     LOG,
     DISPLAY,
-    SEND_CHAT,
-    RUN_COMMAND,
-    DROP_ITEM,
 
     // Aggregated Actions
     KEY_ACTION,

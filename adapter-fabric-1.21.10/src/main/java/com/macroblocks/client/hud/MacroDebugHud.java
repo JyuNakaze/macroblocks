@@ -276,19 +276,6 @@ public final class MacroDebugHud {
         String blockPart = snap.getCurrentBlockId() != null && !snap.getCurrentBlockId().isEmpty()
                 ? " blk:" + snap.getCurrentBlockId()
                 : "";
-        if (snap.getState() == ThreadState.WAITING_ITEM) {
-            return HudRow.plain(
-                    String.format(
-                            Locale.ROOT,
-                            "[P%d] %s | WAITING_ITEM (%s)%s",
-                            snap.getPriority(),
-                            snap.getThreadName(),
-                            snap.getWaitingItemId(),
-                            blockPart
-                    ),
-                    COLOR_YELLOW
-            );
-        }
         if (snap.getState() == ThreadState.ERROR) {
             return HudRow.plain(
                     String.format(

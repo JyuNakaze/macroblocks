@@ -9,5 +9,6 @@ public enum GameIdCategory {
     BLOCK,
     EFFECT,
     ENTITY,
+    COMMAND,
     ALL
 }

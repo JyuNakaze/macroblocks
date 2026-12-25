@@ -873,4 +873,211 @@ public final class ToolboxPalette {
         int maxScroll = Math.max(0, totalContentHeight - Math.max(0, visibleHeight));
         scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset + delta));
     }
+
+    /**
+     * Cross-category bilingual search covering both base instructions (Highlight 1)
+     * and pre-selected InfoCatalog / ActionCatalog dropdown sub-options (Highlight 2).
+     */
+    public List<PaletteEntry> searchEntries(String rawQuery) {
+        if (rawQuery == null) {
+            return Collections.emptyList();
+        }
+        String trimmed = rawQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        if (trimmed.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String[] tokens = trimmed.split("\\s+");
+        List<SearchMatch> matches = new ArrayList<SearchMatch>();
+        java.util.Set<String> seenKeys = new java.util.HashSet<String>();
+
+        for (Category cat : Category.values()) {
+            List<PaletteEntry> list = entriesByCategory.get(cat);
+            if (list == null) {
+                continue;
+            }
+            for (PaletteEntry base : list) {
+                int baseScore = scoreMatch(tokens, base.getLabel(), base.getZhTitle(), base.getZhDescription(), cat.zhLabel);
+                if (baseScore > 0) {
+                    String dedupKey = buildSearchDedupKey(base);
+                    if (seenKeys.add(dedupKey)) {
+                        matches.add(new SearchMatch(base, baseScore + 10));
+                    }
+                }
+
+                // Expand dropdown sub-options for EXPR (InfoCatalog: MATH_UNARY, VEC3_*, INFO_*)
+                if (base.getKind() == EntryKind.EXPR && base.getExprPrototype() != null) {
+                    ExprOp eop = base.getExprPrototype().getOp();
+                    for (com.macroblocks.core.ir.InfoCatalog.Option opt : com.macroblocks.core.ir.InfoCatalog.getPrimaryOptions(eop)) {
+                        int s = scoreMatch(tokens, opt.key + " " + base.getLabel(), base.getZhTitle() + " " + opt.label, opt.zhDescription, cat.zhLabel);
+                        if (s > 0) {
+                            EditorExpr copy = base.getExprPrototype().deepCopy();
+                            copy.setInfoProp(opt.key);
+                            PaletteEntry sub = new PaletteEntry(
+                                    cat,
+                                    EntryKind.EXPR,
+                                    base.getLabel() + " " + opt.label,
+                                    base.getZhTitle() + " · " + opt.label,
+                                    opt.zhDescription,
+                                    copy.getCategoryColor(),
+                                    null,
+                                    null,
+                                    copy,
+                                    null,
+                                    false,
+                                    base.isRequiresBaritone()
+                            );
+                            if (seenKeys.add(buildSearchDedupKey(sub))) {
+                                matches.add(new SearchMatch(sub, s + (s >= 20 ? 5 : 0)));
+                            }
+                        }
+                    }
+                    for (com.macroblocks.core.ir.InfoCatalog.Option opt : com.macroblocks.core.ir.InfoCatalog.getSecondaryOptions(eop)) {
+                        int s = scoreMatch(tokens, opt.key + " " + base.getLabel(), base.getZhTitle() + " " + opt.label, opt.zhDescription, cat.zhLabel);
+                        if (s > 0) {
+                            EditorExpr copy = base.getExprPrototype().deepCopy();
+                            copy.setInfoTarget(opt.key);
+                            PaletteEntry sub = new PaletteEntry(
+                                    cat,
+                                    EntryKind.EXPR,
+                                    base.getLabel() + " " + opt.label,
+                                    base.getZhTitle() + " · " + opt.label,
+                                    opt.zhDescription,
+                                    copy.getCategoryColor(),
+                                    null,
+                                    null,
+                                    copy,
+                                    null,
+                                    false,
+                                    base.isRequiresBaritone()
+                            );
+                            if (seenKeys.add(buildSearchDedupKey(sub))) {
+                                matches.add(new SearchMatch(sub, s));
+                            }
+                        }
+                    }
+                }
+
+                // Expand dropdown sub-options for BLOCK (ActionCatalog: KEY_ACTION, INTERACT_BLOCK, CHAT_ACTION, BARITONE_*, etc.)
+                if (base.getKind() == EntryKind.BLOCK && base.getBlockPrototype() != null) {
+                    BlockOp bop = base.getBlockPrototype().getOp();
+                    for (com.macroblocks.core.ir.InfoCatalog.Option opt : com.macroblocks.core.ir.ActionCatalog.getPrimaryOptions(bop)) {
+                        int s = scoreMatch(tokens, opt.key + " " + base.getLabel(), base.getZhTitle() + " " + opt.label, opt.zhDescription, cat.zhLabel);
+                        if (s > 0) {
+                            EditorBlock copy = base.getBlockPrototype().deepCopy(false);
+                            copy.setActionMode(opt.key);
+                            PaletteEntry sub = new PaletteEntry(
+                                    cat,
+                                    EntryKind.BLOCK,
+                                    base.getLabel() + " " + opt.label,
+                                    base.getZhTitle() + " · " + opt.label,
+                                    opt.zhDescription,
+                                    copy.getCategoryColor(),
+                                    null,
+                                    copy,
+                                    null,
+                                    null,
+                                    false,
+                                    base.isRequiresBaritone()
+                            );
+                            if (seenKeys.add(buildSearchDedupKey(sub))) {
+                                matches.add(new SearchMatch(sub, s + (s >= 20 ? 5 : 0)));
+                            }
+                        }
+                    }
+                    for (com.macroblocks.core.ir.InfoCatalog.Option opt : com.macroblocks.core.ir.ActionCatalog.getSecondaryOptions(bop)) {
+                        int s = scoreMatch(tokens, opt.key + " " + base.getLabel(), base.getZhTitle() + " " + opt.label, opt.zhDescription, cat.zhLabel);
+                        if (s > 0) {
+                            EditorBlock copy = base.getBlockPrototype().deepCopy(false);
+                            copy.setActionTarget(opt.key);
+                            PaletteEntry sub = new PaletteEntry(
+                                    cat,
+                                    EntryKind.BLOCK,
+                                    base.getLabel() + " " + opt.label,
+                                    base.getZhTitle() + " · " + opt.label,
+                                    opt.zhDescription,
+                                    copy.getCategoryColor(),
+                                    null,
+                                    copy,
+                                    null,
+                                    null,
+                                    false,
+                                    base.isRequiresBaritone()
+                            );
+                            if (seenKeys.add(buildSearchDedupKey(sub))) {
+                                matches.add(new SearchMatch(sub, s + (s >= 20 ? 6 : 0)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        java.util.Collections.sort(matches, new java.util.Comparator<SearchMatch>() {
+            @Override
+            public int compare(SearchMatch a, SearchMatch b) {
+                return Integer.compare(b.score, a.score);
+            }
+        });
+        int limit = Math.min(40, matches.size());
+        List<PaletteEntry> result = new ArrayList<PaletteEntry>(limit);
+        for (int i = 0; i < limit; i++) {
+            result.add(matches.get(i).entry);
+        }
+        return result;
+    }
+
+    private static final class SearchMatch {
+        final PaletteEntry entry;
+        final int score;
+
+        SearchMatch(PaletteEntry entry, int score) {
+            this.entry = entry;
+            this.score = score;
+        }
+    }
+
+    private static int scoreMatch(String[] tokens, String en, String title, String desc, String catLabel) {
+        String enL = en == null ? "" : en.toLowerCase(java.util.Locale.ROOT);
+        String tiL = title == null ? "" : title.toLowerCase(java.util.Locale.ROOT);
+        String deL = desc == null ? "" : desc.toLowerCase(java.util.Locale.ROOT);
+        String caL = catLabel == null ? "" : catLabel.toLowerCase(java.util.Locale.ROOT);
+        String all = enL + " " + tiL + " " + deL + " " + caL;
+        int score = 0;
+        for (String tok : tokens) {
+            if (tok.isEmpty()) {
+                continue;
+            }
+            if (!all.contains(tok)) {
+                return 0;
+            }
+            if (enL.equals(tok) || tiL.equals(tok)) {
+                score += 40;
+            } else if (tiL.contains(tok)) {
+                score += 25;
+            } else if (enL.contains(tok)) {
+                score += 20;
+            } else if (caL.contains(tok)) {
+                score += 8;
+            } else {
+                score += 5;
+            }
+        }
+        return score;
+    }
+
+    private static String buildSearchDedupKey(PaletteEntry e) {
+        if (e.getKind() == EntryKind.EXPR && e.getExprPrototype() != null) {
+            EditorExpr ex = e.getExprPrototype();
+            return "E|" + ex.getOp() + "|" + safeStr(ex.getInfoProp()) + "|" + safeStr(ex.getInfoTarget()) + "|" + safeStr(e.getDynamicVarName());
+        }
+        if (e.getKind() == EntryKind.BLOCK && e.getBlockPrototype() != null) {
+            EditorBlock bl = e.getBlockPrototype();
+            return "B|" + bl.getOp() + "|" + safeStr(bl.getActionMode()) + "|" + safeStr(bl.getActionTarget()) + "|" + safeStr(bl.getCustomBlockName());
+        }
+        return "T|" + e.getKind() + "|" + safeStr(e.getLabel());
+    }
+
+    private static String safeStr(String s) {
+        return s == null ? "" : s;
+    }
 }

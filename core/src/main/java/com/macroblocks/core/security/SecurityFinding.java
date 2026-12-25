@@ -7,7 +7,6 @@ public final class SecurityFinding {
     public enum FindingKind {
         SEND_CHAT,
         RUN_COMMAND,
-        DROP_ITEM,
         KEY_DROP,
         SESSION_DISCONNECT
     }

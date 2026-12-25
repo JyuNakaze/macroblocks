@@ -301,9 +301,7 @@ public final class IrParser {
         }
 
         String reentryRaw = optionalString(obj, "reentryPolicy", "IGNORE");
-        ReentryPolicy reentryPolicy = "PARALLEL".equalsIgnoreCase(reentryRaw.trim())
-                ? ReentryPolicy.IGNORE
-                : parseEnum(ReentryPolicy.class, reentryRaw, "reentryPolicy");
+        ReentryPolicy reentryPolicy = parseEnum(ReentryPolicy.class, reentryRaw, "reentryPolicy");
         int priority = optionalInt(obj, "priority", 0);
         return new OnStartConfig(triggerType, hotkey, messageName, condition, reentryPolicy, priority);
     }
@@ -329,7 +327,6 @@ public final class IrParser {
         String id = optionalString(node, "id", "");
         BlockOp op = parseEnum(BlockOp.class, requireNonEmptyString(node, "op"), "block op");
         BlockNode.Builder b = BlockNode.builder(id, op);
-        b.autoYield(optionalBoolean(node, "autoYield", true));
 
         switch (op) {
             case IF:
@@ -376,7 +373,6 @@ public final class IrParser {
             case BREAK:
             case CONTINUE:
             case STOP_THREAD:
-            case YIELD:
             case RETURN:
                 break;
             case SET_VAR:
@@ -429,23 +425,8 @@ public final class IrParser {
                     b.ticksExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(1.0).build());
                 }
                 break;
-            case KEY_PRESS:
-                b.logicalKey(parseLogicalKey(requireNonEmptyString(node, "key")));
-                break;
-            case SELECT_ITEM:
-                b.itemIdExpr(requireExprOrString(node, "itemId"));
-                break;
             case SELECT_SLOT:
                 b.slotExpr(requireExprOrNumber(node, "slot"));
-                break;
-            case SMOOTH_LOOK:
-                b.yawExpr(requireExprOrNumber(node, "yaw"));
-                b.pitchExpr(requireExprOrNumber(node, "pitch"));
-                if (node.has("durationTicks")) {
-                    b.durationTicksExpr(requireExprOrNumber(node, "durationTicks"));
-                } else {
-                    b.durationTicksExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(1.0).build());
-                }
                 break;
             case LOG:
                 b.valueExpr(requireExprOrString(node, "message"));
@@ -456,17 +437,6 @@ public final class IrParser {
                 b.valueExpr(node.has("value")
                         ? requireExprOrString(node, "value")
                         : ExprNode.builder(ExprOp.CONST_STRING).stringValue("").build());
-                break;
-            case SEND_CHAT:
-                b.valueExpr(requireExprOrString(node, "message"));
-                break;
-            case RUN_COMMAND:
-                b.valueExpr(requireExprOrString(node, "command"));
-                break;
-            case DROP_ITEM:
-                if (node.has("itemId") && !node.get("itemId").isNull()) {
-                    b.itemIdExpr(requireExprOrString(node, "itemId"));
-                }
                 break;
             case KEY_ACTION:
                 b.logicalKey(parseLogicalKey(optionalString(node, "key", LogicalKey.FORWARD.name())));
@@ -667,10 +637,6 @@ public final class IrParser {
             case MIN:
             case MAX:
             case RANDOM_RANGE:
-            case VEC3_ADD:
-            case VEC3_SUB:
-            case VEC3_SCALE:
-            case VEC3_DISTANCE:
             case EQ:
             case NEQ:
             case LT:
@@ -683,17 +649,6 @@ public final class IrParser {
                 b.left(requireExpr(node, "left"));
                 b.right(requireExpr(node, "right"));
                 break;
-            case NEG:
-            case ABS:
-            case FLOOR:
-            case CEIL:
-            case ROUND:
-            case SQRT:
-            case STR_LENGTH:
-            case VEC3_X:
-            case VEC3_Y:
-            case VEC3_Z:
-            case VEC3_LENGTH:
             case NOT:
                 b.left(requireExprOrLeftOrValue(node));
                 break;
@@ -724,17 +679,6 @@ public final class IrParser {
                     b.right(parseExprOrLiteral(node.get("right")));
                 }
                 break;
-            case FIND_HOTBAR_SLOT:
-            case FIND_INVENTORY_SLOT:
-                b.itemIdExpr(requireExprOrString(node, "itemId"));
-                break;
-            case GET_TARGETED_BLOCK:
-                if (node.has("maxDistance")) {
-                    b.maxDistanceExpr(requireExprOrNumber(node, "maxDistance"));
-                } else {
-                    b.maxDistanceExpr(ExprNode.builder(ExprOp.CONST_NUMBER).numberValue(5.0).build());
-                }
-                break;
             case IS_KEY_DOWN:
                 if (node.has("combo")) {
                     b.keyCombo(optionalString(node, "combo", "W"));
@@ -748,14 +692,6 @@ public final class IrParser {
                 } else {
                     b.keyCombo("W");
                 }
-                break;
-            case GET_PLAYER_POS:
-            case GET_PLAYER_YAW:
-            case GET_PLAYER_PITCH:
-            case GET_PLAYER_HEALTH:
-            case GET_PLAYER_HUNGER:
-            case IS_GUI_OPEN:
-            case IS_WINDOW_FOCUSED:
                 break;
             case INFO_PLAYER:
             case INFO_NAV:

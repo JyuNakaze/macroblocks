@@ -1,8 +1,6 @@
 package com.macroblocks.client.storage;
 
 import com.macroblocks.MacroBlocks;
-import com.macroblocks.core.ir.CustomBlockDef;
-import com.macroblocks.core.ir.CustomBlockPackager;
 import com.macroblocks.core.ir.IrParser;
 import com.macroblocks.core.ir.IrSerializer;
 import com.macroblocks.core.ir.ScriptIr;
@@ -37,15 +35,14 @@ public final class ScriptRepository {
                   "name": "Toggle Walk",
                   "onStart": {
                     "triggerType": "HOTKEY",
-                    "hotkey": "key.keyboard.g",
+                    "hotkey": "G",
                     "reentryPolicy": "TOGGLE",
-                    "priority": 5
+                    "priority": 0
                   },
                   "body": [
                     {
                       "id": "blk_1",
                       "op": "WHILE",
-                      "autoYield": true,
                       "condition": { "op": "CONST_BOOL", "value": true },
                       "do": [
                         { "id": "blk_2", "op": "KEY_HOLD", "key": "FORWARD", "ticks": 1 }
@@ -65,7 +62,6 @@ public final class ScriptRepository {
                     {
                       "id": "blk_10",
                       "op": "WHILE",
-                      "autoYield": true,
                       "condition": { "op": "CONST_BOOL", "value": true },
                       "do": [
                         {
@@ -73,16 +69,32 @@ public final class ScriptRepository {
                           "op": "WAIT_UNTIL",
                           "condition": {
                             "op": "LT",
-                            "left": { "op": "GET_PLAYER_HUNGER" },
+                            "left": { "op": "INFO_PLAYER", "prop": "HUNGER" },
                             "right": { "op": "GET_VAR", "name": "hunger_threshold" }
                           }
                         },
                         {
                           "id": "blk_12",
-                          "op": "SELECT_ITEM",
-                          "itemId": "minecraft:cooked_beef"
-                        },
-                        { "id": "blk_13", "op": "KEY_HOLD", "key": "USE", "ticks": 36 }
+                          "op": "IF",
+                          "condition": {
+                            "op": "GTE",
+                            "left": { "op": "INFO_ITEM", "itemId": "minecraft:cooked_beef", "prop": "INV_SLOT" },
+                            "right": { "op": "CONST_NUMBER", "value": 0.0 }
+                          },
+                          "do": [
+                            {
+                              "id": "blk_13",
+                              "op": "MOVE_SLOT",
+                              "fromRegion": "PLAYER",
+                              "fromSlot": { "op": "INFO_ITEM", "itemId": "minecraft:cooked_beef", "prop": "INV_SLOT" },
+                              "toRegion": "PLAYER",
+                              "toSlot": 0,
+                              "count": -1
+                            },
+                            { "id": "blk_14", "op": "SELECT_SLOT", "slot": 0 },
+                            { "id": "blk_15", "op": "KEY_HOLD", "key": "USE", "ticks": 36 }
+                          ]
+                        }
                       ]
                     }
                   ]
@@ -92,35 +104,28 @@ public final class ScriptRepository {
             """;
 
     private final Path scriptsDir;
-    private final Path customBlocksDir;
 
     public ScriptRepository(Path versionedConfigDir) {
         this.scriptsDir = versionedConfigDir.resolve("scripts");
-        this.customBlocksDir = versionedConfigDir.resolve("custom_blocks");
     }
 
     public void ensureInitialized() {
         try {
             Files.createDirectories(scriptsDir);
-            Files.createDirectories(customBlocksDir);
             if (listScriptNames().isEmpty()) {
                 Path sample = scriptsDir.resolve(DEFAULT_SCRIPT_FILE);
                 if (!Files.exists(sample)) {
                     Files.writeString(sample, DEFAULT_EXAMPLE_SCRIPT, StandardCharsets.UTF_8);
-                    MacroBlocks.LOGGER.info("Seeded default M1 script at {}", sample);
+                    MacroBlocks.LOGGER.info("Seeded default example script at {}", sample);
                 }
             }
         } catch (IOException e) {
-            MacroBlocks.LOGGER.error("Failed to initialize MacroBlocks script directories", e);
+            MacroBlocks.LOGGER.error("Failed to initialize MacroBlocks script directory", e);
         }
     }
 
     public Path getScriptsDir() {
         return scriptsDir;
-    }
-
-    public Path getCustomBlocksDir() {
-        return customBlocksDir;
     }
 
     public List<String> listScriptNames() {
@@ -176,10 +181,6 @@ public final class ScriptRepository {
         MacroBlocks.LOGGER.info("Saved script {} to {}", script.getScriptName(), target);
     }
 
-    public void exportScript(String rawName, ScriptIr inlinedScript) throws IOException {
-        saveScript(rawName, inlinedScript);
-    }
-
     public String importExternalScript(Path externalFile) throws IOException {
         if (externalFile == null || !Files.isRegularFile(externalFile)) {
             throw new IOException("External script file does not exist: " + externalFile);
@@ -195,45 +196,6 @@ public final class ScriptRepository {
         Files.writeString(dest, raw, StandardCharsets.UTF_8);
         MacroBlocks.LOGGER.info("Imported external script {} ({}) to {}", parsed.getScriptName(), externalFile, dest);
         return targetName;
-    }
-
-    public List<String> listCustomBlockNames() {
-        if (!Files.isDirectory(customBlocksDir)) {
-            return Collections.emptyList();
-        }
-        List<String> names = new ArrayList<>();
-        try (Stream<Path> stream = Files.list(customBlocksDir)) {
-            stream.filter(Files::isRegularFile)
-                    .map(path -> path.getFileName().toString())
-                    .filter(name -> name.endsWith(".json"))
-                    .map(name -> name.substring(0, name.length() - 5))
-                    .sorted()
-                    .forEach(names::add);
-        } catch (IOException e) {
-            MacroBlocks.LOGGER.error("Failed to list custom blocks in {}", customBlocksDir, e);
-        }
-        return Collections.unmodifiableList(names);
-    }
-
-    public CustomBlockDef loadCustomBlock(String name) throws IOException {
-        String fileName = normalizeFileName(name);
-        Path target = customBlocksDir.resolve(fileName).normalize();
-        if (!target.startsWith(customBlocksDir.normalize()) || !Files.isRegularFile(target)) {
-            return null;
-        }
-        String raw = Files.readString(target, StandardCharsets.UTF_8);
-        return CustomBlockPackager.parseCustomBlock(raw);
-    }
-
-    public void saveCustomBlock(CustomBlockDef def) throws IOException {
-        Files.createDirectories(customBlocksDir);
-        String fileName = normalizeFileName(def.getName());
-        Path target = customBlocksDir.resolve(fileName).normalize();
-        if (!target.startsWith(customBlocksDir.normalize())) {
-            throw new IOException("Invalid custom block name: " + def.getName());
-        }
-        String json = CustomBlockPackager.serializeCustomBlock(def);
-        Files.writeString(target, json, StandardCharsets.UTF_8);
     }
 
     public static String normalizeFileName(String rawName) {

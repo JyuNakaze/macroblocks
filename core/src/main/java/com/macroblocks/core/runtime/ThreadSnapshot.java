@@ -10,7 +10,6 @@ public final class ThreadSnapshot {
     private final int priority;
     private final ThreadState state;
     private final String currentBlockId;
-    private final String waitingItemId;
     private final String errorMessage;
     private final int callDepth;
 
@@ -21,7 +20,6 @@ public final class ThreadSnapshot {
             int priority,
             ThreadState state,
             String currentBlockId,
-            String waitingItemId,
             String errorMessage,
             int callDepth
     ) {
@@ -31,7 +29,6 @@ public final class ThreadSnapshot {
         this.priority = priority;
         this.state = state;
         this.currentBlockId = currentBlockId;
-        this.waitingItemId = waitingItemId;
         this.errorMessage = errorMessage;
         this.callDepth = callDepth;
     }
@@ -58,10 +55,6 @@ public final class ThreadSnapshot {
 
     public String getCurrentBlockId() {
         return currentBlockId;
-    }
-
-    public String getWaitingItemId() {
-        return waitingItemId;
     }
 
     public String getErrorMessage() {
